@@ -6,16 +6,20 @@ import CropGraderModule from "@/components/CropGraderModule";
 import PoolingOptimizerModule from "@/components/PoolingOptimizerModule";
 import DemandForecasterModule from "@/components/DemandForecasterModule";
 import { fetchDemandForecastAPI, gradeCropAPI, optimizePoolAPI } from "@/lib/api";
+import { Lang, TRANSLATIONS } from "@/lib/i18n";
 
 type Tab = "grade" | "pool" | "forecast";
 
 export default function HomePage() {
   const [activeTab, setActiveTab] = useState<Tab>("grade");
   const [demoMode, setDemoMode] = useState<boolean>(true);
+  const [lang, setLang] = useState<Lang>("en");
   const [gradeResult, setGradeResult] = useState<any>(null);
   const [poolResult, setPoolResult] = useState<any>(null);
   const [poolLoading, setPoolLoading] = useState<boolean>(false);
   const [forecastData, setForecastData] = useState<any>(null);
+
+  const t = TRANSLATIONS[lang];
 
   useEffect(() => {
     fetchDemandForecastAPI().then(setForecastData).catch(() => {});
@@ -47,7 +51,12 @@ export default function HomePage() {
 
   return (
     <div className="min-h-screen bg-[#f4f7f2] pb-24">
-      <Header demoMode={demoMode} onToggleDemo={handleToggleDemo} />
+      <Header
+        demoMode={demoMode}
+        onToggleDemo={handleToggleDemo}
+        lang={lang}
+        onChangeLang={setLang}
+      />
 
       <main className="max-w-3xl mx-auto px-4 pt-4">
         {activeTab === "grade" && (
@@ -77,7 +86,7 @@ export default function HomePage() {
             }`}
           >
             <Camera className="w-5 h-5" />
-            <span>Grade</span>
+            <span>{t.navGrade}</span>
           </button>
 
           <button
@@ -87,7 +96,7 @@ export default function HomePage() {
             }`}
           >
             <Users className="w-5 h-5" />
-            <span>Pool</span>
+            <span>{t.navPool}</span>
           </button>
 
           <button
@@ -97,7 +106,7 @@ export default function HomePage() {
             }`}
           >
             <TrendingUp className="w-5 h-5" />
-            <span>Demand</span>
+            <span>{t.navDemand}</span>
           </button>
         </div>
       </nav>

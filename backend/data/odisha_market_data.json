@@ -1,0 +1,157 @@
+{
+  "crops": {
+    "tomato": {
+      "name_en": "Tomato",
+      "middleman_rate_per_kg": 18,
+      "grade_rates": {
+        "A": {
+          "price_per_kg": 50,
+          "label_en": "Grade A (Premium)",
+          "buyer_segment": "Supermarkets & Premium Retailers"
+        },
+        "B": {
+          "price_per_kg": 25,
+          "label_en": "Grade B (Standard)",
+          "buyer_segment": "Local Vendors, Mandis & Restaurants"
+        },
+        "C": {
+          "price_per_kg": 10,
+          "label_en": "Grade C (Processing)",
+          "buyer_segment": "Sauce Manufacturers & Food Processors"
+        }
+      }
+    }
+  },
+  "buyers": [
+    {
+      "id": "BUY-BBSR-01",
+      "name": "Reliance Fresh Hub, Patia",
+      "city": "Bhubaneswar",
+      "target_grade": "A",
+      "offered_price_per_kg": 52,
+      "moq_kg": 100,
+      "distance_km": 14,
+      "transport_rate_per_km": 12,
+      "buyer_type": "Supermarket"
+    },
+    {
+      "id": "BUY-CTC-02",
+      "name": "Chhatra Bazar Wholesale Collective",
+      "city": "Cuttack",
+      "target_grade": "B",
+      "offered_price_per_kg": 26,
+      "moq_kg": 40,
+      "distance_km": 18,
+      "transport_rate_per_km": 10,
+      "buyer_type": "Mandi & Restaurants"
+    },
+    {
+      "id": "BUY-BBSR-03",
+      "name": "Unit-1 Haat Direct Vendors",
+      "city": "Bhubaneswar",
+      "target_grade": "B",
+      "offered_price_per_kg": 25,
+      "moq_kg": 25,
+      "distance_km": 11,
+      "transport_rate_per_km": 10,
+      "buyer_type": "Local Vendors"
+    },
+    {
+      "id": "BUY-PURI-04",
+      "name": "Kalinga Agro Foods & Ketchup Unit",
+      "city": "Puri",
+      "target_grade": "C",
+      "offered_price_per_kg": 11,
+      "moq_kg": 20,
+      "distance_km": 22,
+      "transport_rate_per_km": 8,
+      "buyer_type": "Food Processor"
+    },
+    {
+      "id": "BUY-BBSR-05",
+      "name": "Odisha Freshmart, Khandagiri",
+      "city": "Bhubaneswar",
+      "target_grade": "A",
+      "offered_price_per_kg": 50,
+      "moq_kg": 80,
+      "distance_km": 9,
+      "transport_rate_per_km": 12,
+      "buyer_type": "Premium Retailer"
+    }
+  ],
+  "nearby_farmers": [
+    {
+      "id": "FRM-01",
+      "name": "Bikram Sahoo",
+      "village": "Pipili",
+      "distance_km": 3.2,
+      "available_kg": { "A": 28, "B": 22, "C": 10 }
+    },
+    {
+      "id": "FRM-02",
+      "name": "Mamata Behera",
+      "village": "Balianta",
+      "distance_km": 5.8,
+      "available_kg": { "A": 24, "B": 30, "C": 15 }
+    },
+    {
+      "id": "FRM-03",
+      "name": "Ramesh Mohanty",
+      "village": "Jatni",
+      "distance_km": 8.4,
+      "available_kg": { "A": 32, "B": 18, "C": 12 }
+    }
+  ],
+  "demand_forecast_14_days": [
+    {
+      "crop_en": "Tomato",
+      "current_price": 42,
+      "projected_price_14d": 54,
+      "trend_pct": "+28%",
+      "demand_level": "High Spike",
+      "driver": "Upcoming Marriage Season & Kartika Purnima Feasts",
+      "advice_en": "Hold Grade A harvest 2-3 days if cold-stored; sow next nursery batch now.",
+      "daily_prices": [42, 43, 44, 45, 46, 48, 49, 50, 51, 52, 53, 53, 54, 54]
+    },
+    {
+      "crop_en": "Brinjal",
+      "current_price": 32,
+      "projected_price_14d": 40,
+      "trend_pct": "+25%",
+      "demand_level": "Rising",
+      "driver": "Temple Prasad & Local Haat Winter Demand (Puri/Bhubaneswar)",
+      "advice_en": "Ideal time to harvest early winter brinjal for Cuttack & Puri mandis.",
+      "daily_prices": [32, 32, 33, 34, 34, 35, 36, 36, 37, 38, 38, 39, 40, 40]
+    },
+    {
+      "crop_en": "Onion",
+      "current_price": 38,
+      "projected_price_14d": 46,
+      "trend_pct": "+21%",
+      "demand_level": "High Spike",
+      "driver": "Lower Nasik arrivals + Odisha winter catering surge",
+      "advice_en": "Pool Grade A bulbs for Bhubaneswar bulk buyers to lock ₹45+/kg.",
+      "daily_prices": [38, 39, 39, 40, 41, 41, 42, 43, 43, 44, 45, 45, 46, 46]
+    },
+    {
+      "crop_en": "Okra (Bhindi)",
+      "current_price": 36,
+      "projected_price_14d": 34,
+      "trend_pct": "-6%",
+      "demand_level": "Stable",
+      "driver": "Steady local supply across Khordha & Cuttack",
+      "advice_en": "Sell immediately at local Unit-1 Haat; avoid holding inventory.",
+      "daily_prices": [36, 36, 35, 35, 35, 35, 34, 34, 34, 34, 34, 34, 34, 34]
+    },
+    {
+      "crop_en": "Potato",
+      "current_price": 24,
+      "projected_price_14d": 29,
+      "trend_pct": "+20%",
+      "demand_level": "Rising",
+      "driver": "Cold storage stock tightening before new winter harvest",
+      "advice_en": "Prepare beds for early winter potato sowing in coastal districts.",
+      "daily_prices": [24, 24, 25, 25, 25, 26, 26, 27, 27, 27, 28, 28, 29, 29]
+    }
+  ]
+}

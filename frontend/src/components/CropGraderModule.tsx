@@ -216,12 +216,17 @@ export default function CropGraderModule({ onGraded, lang = "en" }: Props) {
     setLoading(true);
     try {
       const crop = cropType.trim().toLowerCase().replace(/\s+/g, "_");
-      const data = await gradeCropAPI(file, weight, demoMode, crop);
+      const data = await gradeCropAPI({
+        file,
+        weightKg: weight,
+        demoMode,
+        cropType: crop,
+      });
       setResult(data);
       if (onGraded) await onGraded(data);
     } catch (err) {
       console.error(err);
-      alert("Could not connect to backend on port 8000.");
+      alert("Could not connect to backend.");
     } finally {
       setLoading(false);
     }

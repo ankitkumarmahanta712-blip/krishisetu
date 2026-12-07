@@ -7,6 +7,10 @@ import PoolingOptimizerModule from "@/components/PoolingOptimizerModule";
 import DemandForecasterModule from "@/components/DemandForecasterModule";
 import { Lang } from "@/lib/i18n";
 
+const API_BASE_URL = (
+  process.env.NEXT_PUBLIC_API_URL || "https://krishisetu-1.onrender.com"
+).replace(/\/$/, "");
+
 export default function HomePage() {
   const [activeTab, setActiveTab] = useState<"grade" | "pool" | "demand">("grade");
   const [lang, setLang] = useState<Lang>("en");
@@ -29,7 +33,7 @@ export default function HomePage() {
 
     setPoolingLoading(true);
     try {
-      const res = await fetch("http://127.0.0.1:8000/optimize-and-pool", {
+      const res = await fetch(`${API_BASE_URL}/optimize-and-pool`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({

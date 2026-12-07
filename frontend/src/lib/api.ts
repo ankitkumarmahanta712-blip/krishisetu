@@ -1,32 +1,59 @@
-const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000";
 
-export async function gradeCropAPI(file: File | null, totalWeightKg: number, demoMode: boolean) {
+export async function gradeCrop(params: {
+  file?: File | null;
+  weightKg: number;
+  demoMode: boolean;
+  cropType: string;
+}) {
   const formData = new FormData();
-  if (file) formData.append("file", file);
-  formData.append("total_weight_kg", String(totalWeightKg));
-  formData.append("demo_mode", String(demoMode));
+  if (params.file) {
+    formData.append("file", params.file);
+  }
+  formData.append("weight_kg", String(params.weightKg));
+  formData.append("demo_mode", String(params.demoMode));
+  formData.append("crop_type", params.cropType);
 
-  const res = await fetch(`${API_BASE}/grade-crop`, { method: "POST", body: formData });
-  if (!res.ok) throw new Error("Failed to grade crop");
+  const res = await fetch(`${API_BASE}/grade-crop`, {
+    method: "POST",
+    body: formData,
+  });
+  if (!res.ok) {
+    throw new Error(`Grading failed (${res.status})`);
+  }
   return res.json();
 }
 
-export async function optimizePoolAPI(farmerName: string, gradeWeights: Record<string, number>) {
+export async function optimizeAndPool(params: {
+  farmerName?: string;
+  cropType: string;
+  gradeWeights: Record<string, number>;
+  maxRadiusKm?: number;
+}) {
   const res = await fetch(`${API_BASE}/optimize-and-pool`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
-      farmer_name: farmerName,
-      grade_weights: gradeWeights,
-      max_radius_km: 10.0,
+      farmer_name: params.farmerName || "You",
+      crop_type: params.cropType,
+      grade_weights: params.gradeWeights,
+      max_radius_km: params.maxRadiusKm ?? 15,
     }),
   });
-  if (!res.ok) throw new Error("Failed to optimize pool");
+  if (!res.ok) {
+    throw new Error(`Optimization failed (${res.status})`);
+  }
   return res.json();
 }
 
-export async function fetchDemandForecastAPI() {
-  const res = await fetch(`${API_BASE}/demand-forecast`);
-  if (!res.ok) throw new Error("Failed to load forecast");
+export async function fetchDemandForecast(location: string, crop?: string) {
+  const query = new URLSearchParams({ location });
+  if (crop && crop.trim()) {
+    query.set("crop", crop.trim());
+  }
+  const res = await fetch(`${API_BASE}/demand-forecast?${query.toString()}`);
+  if (!res.ok) {
+    throw new Error(`Forecast failed (${res.status})`);
+  }
   return res.json();
 }

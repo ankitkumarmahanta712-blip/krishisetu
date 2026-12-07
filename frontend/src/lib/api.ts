@@ -57,3 +57,7 @@ export async function fetchDemandForecast(location: string, crop?: string) {
   }
   return res.json();
 }
+
+export const gradeCropAPI = gradeCrop;
+export const optimizeAndPoolAPI = optimizeAndPool;
+export const fetchDemandForecastAPI = fetchDemandForecast;

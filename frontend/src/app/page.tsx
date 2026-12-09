@@ -119,6 +119,8 @@ const UI_TEXT: Record<
     signInBtn: string;
     signUpBtn: string;
     signOutBtn: string;
+    showPasswordBtn: string;
+    hidePasswordBtn: string;
     forgotPasswordLink: string;
     resetPasswordTitle: string;
     resetPasswordSub: string;
@@ -201,6 +203,8 @@ const UI_TEXT: Record<
     signInBtn: "Sign In",
     signUpBtn: "Farmer Sign Up",
     signOutBtn: "Sign Out",
+    showPasswordBtn: "Show",
+    hidePasswordBtn: "Hide",
     forgotPasswordLink: "Forgot Password?",
     resetPasswordTitle: "Reset Farmer Password",
     resetPasswordSub: "Enter your registered 10-digit mobile number to verify an OTP and set a new password.",
@@ -282,6 +286,8 @@ const UI_TEXT: Record<
     signInBtn: "ସାଇନ୍ ଇନ୍",
     signUpBtn: "ଚାଷୀ ପଞ୍ଜୀକରଣ",
     signOutBtn: "ଲଗ୍ ଆଉଟ୍",
+    showPasswordBtn: "ଦେଖନ୍ତୁ",
+    hidePasswordBtn: "ଲୁଚାନ୍ତୁ",
     forgotPasswordLink: "ପାସୱାର୍ଡ ଭୁଲିଯାଇଛନ୍ତି କି?",
     resetPasswordTitle: "ଚାଷୀ ପାସୱାର୍ଡ ରିସେଟ୍ କରନ୍ତୁ",
     resetPasswordSub: "OTP ଯାଞ୍ଚ କରି ନୂଆ ପାସୱାର୍ଡ ସେଟ୍ କରିବାକୁ ଆପଣଙ୍କ ପଞ୍ଜୀକୃତ ୧୦-ଅଙ୍କ ମୋବାଇଲ୍ ନମ୍ବର ଦିଅନ୍ତୁ।",
@@ -363,6 +369,8 @@ const UI_TEXT: Record<
     signInBtn: "साइन इन",
     signUpBtn: "किसान पंजीकरण",
     signOutBtn: "साइन आउट",
+    showPasswordBtn: "देखें",
+    hidePasswordBtn: "छिपाएं",
     forgotPasswordLink: "पासवर्ड भूल गए?",
     resetPasswordTitle: "किसान पासवर्ड रीसेट करें",
     resetPasswordSub: "OTP सत्यापित करने और नया पासवर्ड सेट करने के लिए अपना पंजीकृत 10-अंकीय मोबाइल नंबर दर्ज करें।",
@@ -1023,6 +1031,7 @@ export default function KrishiSetuPage() {
   const [authMobile, setAuthMobile] = useState<string>("");
   const [authVillage, setAuthVillage] = useState<string>("");
   const [authPassword, setAuthPassword] = useState<string>("");
+  const [showAuthPassword, setShowAuthPassword] = useState<boolean>(false);
   const [authError, setAuthError] = useState<string | null>(null);
   const [authSuccess, setAuthSuccess] = useState<string | null>(null);
   const [authLoading, setAuthLoading] = useState<boolean>(false);
@@ -1033,6 +1042,8 @@ export default function KrishiSetuPage() {
   const [resetOtpInput, setResetOtpInput] = useState<string>("");
   const [newPasswordInput, setNewPasswordInput] = useState<string>("");
   const [confirmPasswordInput, setConfirmPasswordInput] = useState<string>("");
+  const [showNewPassword, setShowNewPassword] = useState<boolean>(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState<boolean>(false);
 
   // Produce & Weight Search state (Tab 2)
   const [searchQuery, setSearchQuery] = useState<string>("");
@@ -1133,6 +1144,9 @@ export default function KrishiSetuPage() {
     setAuthMode(mode);
     setAuthError(null);
     setAuthSuccess(null);
+    setShowAuthPassword(false);
+    setShowNewPassword(false);
+    setShowConfirmPassword(false);
     if (mode !== "forgot") {
       setOtpSent(false);
       setResetOtpInput("");
@@ -1150,6 +1164,7 @@ export default function KrishiSetuPage() {
       setSelectedDistrict(account.district);
     }
     setAuthPassword("");
+    setShowAuthPassword(false);
     setAuthError(null);
     setAuthSuccess(null);
   };
@@ -1182,8 +1197,10 @@ export default function KrishiSetuPage() {
           setAuthLoading(false);
           return;
         }
-        if (res.status === 404) {
-          setAuthError("No farmer account found with this mobile number.");
+        const errData = await res.json().catch(() => null);
+        const detailMsg = typeof errData?.detail === "string" ? errData.detail : "";
+        if (res.status === 404 && detailMsg && detailMsg !== "Not Found") {
+          setAuthError(detailMsg);
           setAuthLoading(false);
           return;
         }
@@ -1249,14 +1266,17 @@ export default function KrishiSetuPage() {
           setResetOtpInput("");
           setNewPasswordInput("");
           setConfirmPasswordInput("");
+          setShowNewPassword(false);
+          setShowConfirmPassword(false);
           setAuthMode("signin");
           setAuthSuccess("Password reset successful. Sign in with your new password.");
           setAuthLoading(false);
           return;
         }
         const errData = await res.json().catch(() => null);
-        if (errData?.detail) {
-          setAuthError(errData.detail);
+        const detailMsg = typeof errData?.detail === "string" ? errData.detail : "";
+        if (detailMsg && detailMsg !== "Not Found") {
+          setAuthError(detailMsg);
           setAuthLoading(false);
           return;
         }
@@ -1282,6 +1302,8 @@ export default function KrishiSetuPage() {
       setResetOtpInput("");
       setNewPasswordInput("");
       setConfirmPasswordInput("");
+      setShowNewPassword(false);
+      setShowConfirmPassword(false);
       setAuthMode("signin");
       setAuthSuccess("Password reset successful. Sign in with your new password.");
     } finally {
@@ -1375,15 +1397,14 @@ export default function KrishiSetuPage() {
             return;
           }
           const errData = await res.json().catch(() => null);
-          if (res.status === 404) {
-            setAuthError(
-              errData?.detail || "This mobile number is not registered yet. Please sign up first."
-            );
+          const detailMsg = typeof errData?.detail === "string" ? errData.detail : "";
+          if (res.status === 404 && detailMsg && detailMsg !== "Not Found") {
+            setAuthError(detailMsg);
             setAuthLoading(false);
             return;
           }
           if (res.status === 401) {
-            setAuthError(errData?.detail || "Incorrect password. Please try again.");
+            setAuthError(detailMsg || "Incorrect password. Please try again.");
             setAuthLoading(false);
             return;
           }
@@ -1393,7 +1414,7 @@ export default function KrishiSetuPage() {
 
         const existing = registeredFarmers[cleanMobile];
         if (!existing) {
-          setAuthError("This mobile number is not registered yet. Please sign up first.");
+          setAuthError("This mobile number is not registered yet. Please click Farmer Sign Up first.");
           setAuthLoading(false);
           return;
         }
@@ -1413,6 +1434,7 @@ export default function KrishiSetuPage() {
   const handleSignOut = () => {
     setCurrentFarmer(null);
     setAuthPassword("");
+    setShowAuthPassword(false);
     setAuthError(null);
     setAuthSuccess(null);
   };
@@ -1611,22 +1633,42 @@ export default function KrishiSetuPage() {
                     className="w-full border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm bg-white"
                     required
                   />
-                  <input
-                    type="password"
-                    placeholder={t.newPasswordPlaceholder}
-                    value={newPasswordInput}
-                    onChange={(e) => setNewPasswordInput(e.target.value)}
-                    className="w-full border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm bg-white"
-                    required
-                  />
-                  <input
-                    type="password"
-                    placeholder={t.confirmNewPasswordPlaceholder}
-                    value={confirmPasswordInput}
-                    onChange={(e) => setConfirmPasswordInput(e.target.value)}
-                    className="w-full border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm bg-white"
-                    required
-                  />
+                  <div className="relative">
+                    <input
+                      type={showNewPassword ? "text" : "password"}
+                      placeholder={t.newPasswordPlaceholder}
+                      value={newPasswordInput}
+                      onChange={(e) => setNewPasswordInput(e.target.value)}
+                      className="w-full border border-slate-200 rounded-xl pl-3.5 pr-16 py-2.5 text-sm bg-white"
+                      required
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowNewPassword((prev) => !prev)}
+                      aria-label={showNewPassword ? t.hidePasswordBtn : t.showPasswordBtn}
+                      className="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-semibold text-emerald-700 hover:text-emerald-900"
+                    >
+                      {showNewPassword ? t.hidePasswordBtn : t.showPasswordBtn}
+                    </button>
+                  </div>
+                  <div className="relative">
+                    <input
+                      type={showConfirmPassword ? "text" : "password"}
+                      placeholder={t.confirmNewPasswordPlaceholder}
+                      value={confirmPasswordInput}
+                      onChange={(e) => setConfirmPasswordInput(e.target.value)}
+                      className="w-full border border-slate-200 rounded-xl pl-3.5 pr-16 py-2.5 text-sm bg-white"
+                      required
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowConfirmPassword((prev) => !prev)}
+                      aria-label={showConfirmPassword ? t.hidePasswordBtn : t.showPasswordBtn}
+                      className="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-semibold text-emerald-700 hover:text-emerald-900"
+                    >
+                      {showConfirmPassword ? t.hidePasswordBtn : t.showPasswordBtn}
+                    </button>
+                  </div>
                 </>
               )}
 
@@ -1703,14 +1745,24 @@ export default function KrishiSetuPage() {
                 className="w-full border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm bg-white"
                 required
               />
-              <input
-                type="password"
-                placeholder={t.passwordLabel}
-                value={authPassword}
-                onChange={(e) => setAuthPassword(e.target.value)}
-                className="w-full border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm bg-white"
-                required
-              />
+              <div className="relative">
+                <input
+                  type={showAuthPassword ? "text" : "password"}
+                  placeholder={t.passwordLabel}
+                  value={authPassword}
+                  onChange={(e) => setAuthPassword(e.target.value)}
+                  className="w-full border border-slate-200 rounded-xl pl-3.5 pr-16 py-2.5 text-sm bg-white"
+                  required
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowAuthPassword((prev) => !prev)}
+                  aria-label={showAuthPassword ? t.hidePasswordBtn : t.showPasswordBtn}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-semibold text-emerald-700 hover:text-emerald-900"
+                >
+                  {showAuthPassword ? t.hidePasswordBtn : t.showPasswordBtn}
+                </button>
+              </div>
 
               {authMode === "signin" && (
                 <div className="flex justify-end">

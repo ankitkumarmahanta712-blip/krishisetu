@@ -9,9 +9,10 @@ from urllib.request import urlopen
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
+from services.disease_doctor import diagnose_crop_image
 from services.vision_grader import analyze_crop_image
 
-app = FastAPI(title="KrishiSetu API")
+app = FastAPI(title="FasalPool API")
 
 app.add_middleware(
     CORSMiddleware,
@@ -237,6 +238,14 @@ class PoolOptimizeRequest(BaseModel):
     max_radius_km: float = 15.0
 
 
+class AiAssistantRequest(BaseModel):
+    query: str
+    lang: str = "en"
+    crop_type: Optional[str] = "tomato"
+    district: Optional[str] = "Bhubaneswar"
+    pooled_weight_kg: Optional[float] = 6800.0
+
+
 def fetch_agmarknet_records(state: str = "Odisha", district: Optional[str] = None) -> list:
     api_key = os.getenv("DATA_GOV_IN_API_KEY", "").strip()
     resource_id = os.getenv("AGMARKNET_RESOURCE_ID", "9ef84268-d588-465a-a308-a864a43d0070").strip()
@@ -294,7 +303,7 @@ def find_live_crop_prices(crop_key: str, records: list) -> Optional[Dict[str, ob
 @app.get("/")
 @app.get("/healthz")
 def health_check():
-    return {"status": "ok", "service": "KrishiSetu API"}
+    return {"status": "ok", "service": "FasalPool API"}
 
 
 @app.post("/grade-crop")
@@ -589,3 +598,118 @@ def get_demand_forecast(location: str = "Odisha", crop: Optional[str] = None):
         "live_mandi_synced": live_updated_count > 0,
         "forecasts": forecasts,
     }
+
+
+@app.post("/ai-assistant")
+def fasalpool_ai_assistant(req: AiAssistantRequest):
+    q = (req.query or "").strip()
+    q_lower = q.lower()
+    lang = (req.lang or "en").strip().lower()
+    crop_key = (req.crop_type or "tomato").strip().lower().replace(" ", "_")
+    district = (req.district or "Bhubaneswar").strip()
+
+    crop_aliases = {
+        "tamatar": "tomato", "bilati": "tomato", "tomato": "tomato",
+        "aloo": "potato", "alu": "potato", "potato": "potato",
+        "pyaj": "onion", "piaja": "onion", "onion": "onion",
+        "baingan": "brinjal", "baigana": "brinjal", "brinjal": "brinjal",
+        "potola": "pointed_gourd", "parwal": "pointed_gourd", "pointed gourd": "pointed_gourd",
+        "nadia": "coconut", "nariyal": "coconut", "coconut": "coconut",
+        "dhana": "paddy", "dhan": "paddy", "paddy": "paddy", "rice": "paddy",
+        "haladi": "turmeric", "haldi": "turmeric", "turmeric": "turmeric",
+        "ada": "ginger", "adrak": "ginger", "ginger": "ginger",
+        "amba": "mango", "aam": "mango", "mango": "mango",
+        "kadali": "banana", "kela": "banana", "banana": "banana",
+        "groundnut": "groundnut", "chinabadam": "groundnut",
+        "mandia": "ragi", "ragi": "ragi",
+    }
+    for alias, mapped in crop_aliases.items():
+        if alias in q_lower:
+            crop_key = mapped
+            break
+
+    for dist_key in ODISHA_DISTRICT_ZONES:
+        if dist_key in q_lower:
+            district = dist_key.title()
+            break
+
+    prices = CROP_PRICES.get(crop_key, DEFAULT_GLOBAL_PRICE)
+    grade_a_qtl = int(prices["A"] * 100)
+    grade_b_qtl = int(prices["B"] * 100)
+    apmc_net_qtl = int(grade_b_qtl * 0.895 - 125)
+    fasalpool_net_qtl = int(grade_b_qtl * 0.99 - 55)
+    uplift_qtl = max(120, fasalpool_net_qtl - apmc_net_qtl)
+    crop_label = crop_key.replace("_", " ").title()
+
+    if any(w in q_lower for w in ["freight", "truck", "50 qtl", "transport", "bhada", "ପରିବହନ"]):
+        if lang == "or":
+            reply = (
+                "୫୦ କ୍ୱିଣ୍ଟାଲ (୫,୦୦୦ କିଲୋ) FasalPool କ୍ଲଷ୍ଟର ଟ୍ରକ୍ ପୂରଣ କଲେ ପରିବହନ ଖର୍ଚ୍ଚ ₹125/କ୍ୱିଣ୍ଟାଲ ରୁ କମି ₹55/କ୍ୱିଣ୍ଟାଲ ହୋଇଯାଏ — "
+                "ଅର୍ଥାତ୍ ୫୦ କ୍ୱିଣ୍ଟାଲ ରେ ସିଧାସଳଖ ₹3,500 ପରିବହନ ସଞ୍ଚୟ ଏବଂ ୬% APMC କମିଶନ ଛାଡ଼ ମିଳେ।"
+            )
+        elif lang == "hi":
+            reply = (
+                "50 क्विंटल (5,000 किग्रा) FasalPool क्लस्टर ट्रक भरने पर भाड़ा ₹125/क्विंटल से घटकर ₹55/क्विंटल हो जाता है — "
+                "यानी 50 क्विंटल पर सीधे ₹3,500 भाड़े की बचत और 6% मंडी कमीशन माफ़ होता है।"
+            )
+        else:
+            reply = (
+                "Pooling 50 Qtl (5,000 kg) into a shared FasalPool truck drops freight from ₹125/qtl (solo) to ₹55/qtl—"
+                "saving ₹70/qtl (₹3,500 on a 50 Qtl load) on top of waiving the 6% APMC commission and 2% mandi cess."
+            )
+    elif any(w in q_lower for w in ["district", "where", "best place", "mandi", "ଜିଲ୍ଲା", "कहाँ"]):
+        if lang == "or":
+            reply = (
+                f"{crop_label} ବିକ୍ରି ପାଇଁ ଖୋର୍ଦ୍ଧା (ଭୁବନେଶ୍ୱର), କଟକ ଏବଂ ପୁରୀ ରିଟେଲ ହବ୍ ରେ ସର୍ବାଧିକ ₹{fasalpool_net_qtl}/କ୍ୱିଣ୍ଟାଲ ନେଟ୍ ଦର ମିଳୁଛି।"
+            )
+        elif lang == "hi":
+            reply = (
+                f"{crop_label} बेचने के लिए खुर्दा (भुवनेश्वर), कटक और पुरी के थोक हब में सबसे ज़्यादा ₹{fasalpool_net_qtl}/क्विंटल शुद्ध भाव मिल रहा है।"
+            )
+        else:
+            reply = (
+                f"For {crop_label}, Khordha (Bhubaneswar), Cuttack, and Puri institutional hubs currently offer the highest Net Realized Price at "
+                f"₹{fasalpool_net_qtl}/qtl (+₹{uplift_qtl}/qtl above local APMC mandis)."
+            )
+    else:
+        if lang == "or":
+            reply = (
+                f"{district} ମଣ୍ଡି ତଥ୍ୟ ଅନୁଯାୟୀ {crop_label} (Grade A: ₹{grade_a_qtl}/କ୍ୱିଣ୍ଟାଲ, Grade B: ₹{grade_b_qtl}/କ୍ୱିଣ୍ଟାଲ) ଦର ଚାଲିଛି। "
+                f"FasalPool କ୍ଲଷ୍ଟର ପୁଲିଂ ମାଧ୍ୟମରେ ₹{fasalpool_net_qtl}/କ୍ୱିଣ୍ଟାଲ ନେଟ୍ ମିଳିବ (+₹{uplift_qtl}/କ୍ୱିଣ୍ଟାଲ ଅଧିକ ଲାଭ)।"
+            )
+        elif lang == "hi":
+            reply = (
+                f"{district} मंडी भाव के अनुसार {crop_label} (Grade A: ₹{grade_a_qtl}/क्विंटल, Grade B: ₹{grade_b_qtl}/क्विंटल) चल रहा है। "
+                f"FasalPool क्लस्टर पूलिंग से ₹{fasalpool_net_qtl}/क्विंटल शुद्ध (Net) मिलेगा (+₹{uplift_qtl}/क्विंटल ज़्यादा मुनाफ़ा)।"
+            )
+        else:
+            reply = (
+                f"In {district}, {crop_label} trades at ₹{grade_a_qtl}/qtl (Grade A) and ₹{grade_b_qtl}/qtl (Grade B). "
+                f"Pooling through FasalPool delivers ₹{fasalpool_net_qtl}/qtl true Net Realized Price—an uplift of "
+                f"+₹{uplift_qtl}/qtl over traditional APMC mandis (0% agent cut, 0% mandi cess, ₹55/qtl pooled freight)."
+            )
+
+    return {
+        "reply": reply,
+        "crop": crop_label,
+        "district": district,
+        "nrp_per_qtl": fasalpool_net_qtl,
+        "uplift_per_qtl": uplift_qtl,
+    }
+
+
+@app.post("/detect-disease")
+async def detect_plant_disease(
+    file: UploadFile = File(...),
+    crop_type: str = Form("auto"),
+    lang: str = Form("en"),
+):
+    img_bytes = await file.read()
+    if not img_bytes:
+        raise HTTPException(status_code=400, detail="Empty image uploaded")
+    return diagnose_crop_image(
+        img_bytes=img_bytes,
+        crop_type=crop_type,
+        lang=lang,
+        mime_type=file.content_type or "image/jpeg",
+    )

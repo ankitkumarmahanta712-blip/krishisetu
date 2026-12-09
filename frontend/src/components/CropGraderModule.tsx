@@ -282,9 +282,9 @@ export default function CropGraderModule({ onGraded, lang = "en" }: Props) {
   const isLive = String(result?.price_source || "").toLowerCase().includes("live agmarknet");
 
   const gradeBadgeStyle = (grade: string) => {
-    if (grade === "A") return "bg-[#2D4A36] text-[#FDE68A]";
-    if (grade === "B") return "bg-[#D97706] text-white";
-    return "bg-[#C86432] text-white";
+    if (grade === "A") return "bg-emerald-700 text-amber-300";
+    if (grade === "B") return "bg-amber-600 text-white";
+    return "bg-slate-600 text-white";
   };
 
   return (
@@ -294,15 +294,15 @@ export default function CropGraderModule({ onGraded, lang = "en" }: Props) {
           e.preventDefault();
           handleGrade(null, true);
         }}
-        className="bg-white rounded-3xl p-5 shadow-sm border border-[#E6DEC8] space-y-4"
+        className="bg-white rounded-3xl p-5 shadow-2xs border border-slate-200 space-y-4"
       >
         <div className="flex items-start justify-between gap-2">
           <div>
-            <h2 className="text-lg font-black text-[#2D4A36] flex items-center gap-2">
-              <Sprout className="w-5 h-5 text-[#C86432]" />
+            <h2 className="text-lg font-black text-slate-900 flex items-center gap-2">
+              <Sprout className="w-5 h-5 text-emerald-700" />
               {t.title}
             </h2>
-            <p className="text-xs text-[#6B6257] mt-0.5">{t.subtitle}</p>
+            <p className="text-xs text-slate-500 mt-0.5">{t.subtitle}</p>
           </div>
 
           <button
@@ -311,7 +311,7 @@ export default function CropGraderModule({ onGraded, lang = "en" }: Props) {
             className={`shrink-0 flex items-center gap-1.5 text-xs font-extrabold px-3.5 py-2 rounded-xl transition border ${
               listening
                 ? "bg-red-100 text-red-700 border-red-200 animate-pulse"
-                : "bg-[#F3ECD8] hover:bg-[#E8DEC3] text-[#2D4A36] border-[#DFD4B8]"
+                : "bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border-emerald-200"
             }`}
           >
             {listening ? <MicOff className="w-3.5 h-3.5" /> : <Mic className="w-3.5 h-3.5" />}
@@ -320,7 +320,7 @@ export default function CropGraderModule({ onGraded, lang = "en" }: Props) {
         </div>
 
         {voiceNote && (
-          <p className="text-xs text-[#2D4A36] bg-[#F3ECD8] border border-[#DFD4B8] rounded-xl px-3 py-2 font-semibold">
+          <p className="text-xs text-emerald-900 bg-emerald-50 border border-emerald-200 rounded-xl px-3 py-2 font-semibold">
             Heard: {voiceNote}
           </p>
         )}
@@ -328,8 +328,8 @@ export default function CropGraderModule({ onGraded, lang = "en" }: Props) {
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           {/* Searchable Crop Dropdown */}
           <div className="relative" ref={dropdownRef}>
-            <label className="block text-[11px] font-bold text-[#6B6257] mb-1.5 flex items-center gap-1">
-              <Search className="w-3 h-3" /> {t.cropLabel}
+            <label className="block text-[11px] font-bold text-slate-600 mb-1.5 flex items-center gap-1">
+              <Search className="w-3 h-3 text-emerald-700" /> {t.cropLabel}
             </label>
             <div className="relative">
               <input
@@ -343,7 +343,7 @@ export default function CropGraderModule({ onGraded, lang = "en" }: Props) {
                   setShowDropdown(true);
                 }}
                 placeholder={t.cropPlaceholder}
-                className="w-full text-sm font-bold text-[#26211B] bg-[#FAF6EE] border border-[#DFD4B8] rounded-xl pl-3 pr-8 py-2.5 outline-none focus:border-[#2D4A36] focus:bg-white transition"
+                className="w-full text-sm font-bold text-slate-900 bg-slate-50 border border-slate-200 rounded-xl pl-3 pr-8 py-2.5 outline-none focus:border-emerald-700 focus:bg-white transition"
               />
               {searchQuery && (
                 <button
@@ -353,7 +353,7 @@ export default function CropGraderModule({ onGraded, lang = "en" }: Props) {
                     setCropType("");
                     setShowDropdown(true);
                   }}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#8C8275] hover:text-[#26211B]"
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700"
                 >
                   <X className="w-4 h-4" />
                 </button>
@@ -361,21 +361,21 @@ export default function CropGraderModule({ onGraded, lang = "en" }: Props) {
             </div>
 
             {showDropdown && (
-              <div className="absolute z-30 mt-1.5 w-full max-h-56 overflow-y-auto bg-white border border-[#DFD4B8] rounded-2xl shadow-lg">
+              <div className="absolute z-30 mt-1.5 w-full max-h-56 overflow-y-auto bg-white border border-slate-200 rounded-2xl shadow-lg">
                 {filteredCrops.length > 0 ? (
                   filteredCrops.map((item) => (
                     <button
                       key={item.key}
                       type="button"
                       onClick={() => selectCrop(item.key, item.label)}
-                      className={`w-full text-left px-3.5 py-2.5 text-xs flex items-center justify-between hover:bg-[#FAF6EE] transition ${
+                      className={`w-full text-left px-3.5 py-2.5 text-xs flex items-center justify-between hover:bg-emerald-50/70 transition ${
                         cropType === item.key
-                          ? "bg-[#F3ECD8] font-extrabold text-[#2D4A36]"
-                          : "text-[#26211B] font-semibold"
+                          ? "bg-emerald-50 font-extrabold text-emerald-800"
+                          : "text-slate-800 font-semibold"
                       }`}
                     >
                       <span>{item.label}</span>
-                      <span className="text-[10px] font-bold text-[#785626] bg-[#F3ECD8] px-2 py-0.5 rounded-full">
+                      <span className="text-[10px] font-bold text-emerald-800 bg-emerald-100/70 px-2 py-0.5 rounded-full">
                         {item.category}
                       </span>
                     </button>
@@ -389,7 +389,7 @@ export default function CropGraderModule({ onGraded, lang = "en" }: Props) {
                         searchQuery.trim()
                       )
                     }
-                    className="w-full text-left px-3.5 py-2.5 text-xs font-bold text-[#2D4A36] hover:bg-[#FAF6EE]"
+                    className="w-full text-left px-3.5 py-2.5 text-xs font-bold text-emerald-800 hover:bg-emerald-50"
                   >
                     {t.noMatch} &ldquo;{searchQuery}&rdquo;
                   </button>
@@ -399,8 +399,8 @@ export default function CropGraderModule({ onGraded, lang = "en" }: Props) {
           </div>
 
           <div>
-            <label className="block text-[11px] font-bold text-[#6B6257] mb-1.5 flex items-center gap-1">
-              <Scale className="w-3 h-3" /> {t.weightLabel}
+            <label className="block text-[11px] font-bold text-slate-600 mb-1.5 flex items-center gap-1">
+              <Scale className="w-3 h-3 text-emerald-700" /> {t.weightLabel}
             </label>
             <input
               type="number"
@@ -408,15 +408,15 @@ export default function CropGraderModule({ onGraded, lang = "en" }: Props) {
               value={weightKg}
               onChange={(e) => setWeightKg(e.target.value)}
               placeholder={t.weightPlaceholder}
-              className="w-full text-sm font-bold text-[#26211B] bg-[#FAF6EE] border border-[#DFD4B8] rounded-xl px-3 py-2.5 outline-none focus:border-[#2D4A36] focus:bg-white transition"
+              className="w-full text-sm font-bold text-slate-900 bg-slate-50 border border-slate-200 rounded-xl px-3 py-2.5 outline-none focus:border-emerald-700 focus:bg-white transition"
             />
           </div>
         </div>
 
-        <p className="text-[11px] text-[#7A7063]">{t.voiceHint}</p>
+        <p className="text-[11px] text-slate-500">{t.voiceHint}</p>
 
         <div className="grid grid-cols-2 gap-3 pt-1">
-          <label className="flex items-center justify-center gap-2 bg-[#2D4A36] hover:bg-[#223829] text-white text-sm font-extrabold py-3 px-4 rounded-2xl cursor-pointer transition shadow-sm">
+          <label className="flex items-center justify-center gap-2 bg-slate-900 hover:bg-slate-800 text-white text-sm font-extrabold py-3 px-4 rounded-2xl cursor-pointer transition shadow-xs">
             <Camera className="w-4 h-4" />
             {loading ? t.grading : t.uploadBtn}
             <input
@@ -434,7 +434,7 @@ export default function CropGraderModule({ onGraded, lang = "en" }: Props) {
           <button
             type="submit"
             disabled={loading}
-            className="flex items-center justify-center gap-2 bg-[#C86432] hover:bg-[#B05427] text-white text-sm font-extrabold py-3 px-4 rounded-2xl transition shadow-sm"
+            className="flex items-center justify-center gap-2 bg-emerald-700 hover:bg-emerald-800 text-white text-sm font-extrabold py-3 px-4 rounded-2xl transition shadow-xs"
           >
             {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
             {loading ? t.grading : t.sampleBtn}
@@ -444,11 +444,11 @@ export default function CropGraderModule({ onGraded, lang = "en" }: Props) {
 
       {/* Grading Results */}
       {result && (
-        <div className="bg-white rounded-3xl p-5 shadow-sm border border-[#E6DEC8] space-y-3.5">
+        <div className="bg-white rounded-3xl p-5 shadow-2xs border border-slate-200 space-y-3.5">
           <div className="flex items-center justify-between gap-2 flex-wrap">
             <div>
-              <p className="text-[11px] font-bold uppercase text-[#7A7063]">{t.estRevenue}</p>
-              <p className="text-2xl font-black text-[#2D4A36]">
+              <p className="text-[11px] font-bold uppercase text-slate-500">{t.estRevenue}</p>
+              <p className="text-2xl font-black text-emerald-700">
                 ₹{Number(result.estimated_gross_revenue || 0).toLocaleString("en-IN")}
               </p>
             </div>
@@ -456,25 +456,25 @@ export default function CropGraderModule({ onGraded, lang = "en" }: Props) {
             <span
               className={`inline-flex items-center gap-1.5 text-[11px] font-extrabold px-3 py-1 rounded-full ${
                 isLive
-                  ? "bg-[#E6F2EA] text-[#2D4A36] border border-[#B8D8C3]"
-                  : "bg-[#F3ECD8] text-[#785626] border border-[#DFD4B8]"
+                  ? "bg-emerald-50 text-emerald-800 border border-emerald-200"
+                  : "bg-amber-50 text-amber-800 border border-amber-200"
               }`}
               title={result.price_source}
             >
-              <Radio className={`w-3 h-3 ${isLive ? "text-[#2D4A36] animate-pulse" : "text-[#C86432]"}`} />
+              <Radio className={`w-3 h-3 ${isLive ? "text-emerald-700 animate-pulse" : "text-amber-600"}`} />
               {isLive ? t.liveBadge : t.refBadge}
             </span>
           </div>
 
           {result.price_source && (
-            <p className="text-[11px] text-[#7A7063] font-medium">{result.price_source}</p>
+            <p className="text-[11px] text-slate-500 font-medium">{result.price_source}</p>
           )}
 
           <div className="space-y-2.5">
             {(result.grades || []).map((g: any, idx: number) => (
               <div
                 key={idx}
-                className="flex items-center justify-between bg-[#FAF6EE] border border-[#E6DEC8] rounded-2xl px-3.5 py-3 text-xs"
+                className="flex items-center justify-between bg-slate-50 border border-slate-200/80 rounded-2xl px-3.5 py-3 text-xs"
               >
                 <div className="flex items-center gap-2.5">
                   <span
@@ -485,13 +485,13 @@ export default function CropGraderModule({ onGraded, lang = "en" }: Props) {
                     {g.grade}
                   </span>
                   <div>
-                    <p className="font-extrabold text-[#26211B]">{g.label_en || `Grade ${g.grade}`}</p>
-                    <p className="text-[#6B6257]">
+                    <p className="font-extrabold text-slate-900">{g.label_en || `Grade ${g.grade}`}</p>
+                    <p className="text-slate-500">
                       {g.weight_kg} kg • ₹{g.price_per_kg}/kg
                     </p>
                   </div>
                 </div>
-                <span className="font-black text-sm text-[#2D4A36]">
+                <span className="font-black text-sm text-emerald-700">
                   ₹{Number(g.gross_value || 0).toLocaleString("en-IN")}
                 </span>
               </div>

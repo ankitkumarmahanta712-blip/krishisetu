@@ -56,6 +56,15 @@ interface PoolMember {
 }
 
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+const FARMERS_STORAGE_KEY = "krishisetu_farmers_v1";
+
+function normalizeMobileClient(raw: string): string {
+  const digits = raw.replace(/\D/g, "");
+  if (digits.length > 10 && digits.startsWith("91")) {
+    return digits.slice(-10);
+  }
+  return digits;
+}
 
 const ODISHA_DISTRICTS: { value: string; label: Record<Lang, string> }[] = [
   {
@@ -1001,7 +1010,15 @@ export default function KrishiSetuPage() {
   const [currentFarmer, setCurrentFarmer] = useState<FarmerAccount | null>(null);
   const [registeredFarmers, setRegisteredFarmers] = useState<
     Record<string, FarmerAccount & { password: string }>
-  >({});
+  >(() => {
+    if (typeof window === "undefined") return {};
+    try {
+      const saved = window.localStorage.getItem(FARMERS_STORAGE_KEY);
+      return saved ? JSON.parse(saved) : {};
+    } catch {
+      return {};
+    }
+  });
   const [authFullName, setAuthFullName] = useState<string>("");
   const [authMobile, setAuthMobile] = useState<string>("");
   const [authVillage, setAuthVillage] = useState<string>("");
@@ -1043,6 +1060,14 @@ export default function KrishiSetuPage() {
   useEffect(() => {
     setMounted(true);
   }, []);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(FARMERS_STORAGE_KEY, JSON.stringify(registeredFarmers));
+    } catch {
+      // Ignore storage errors
+    }
+  }, [registeredFarmers]);
 
   const t = UI_TEXT[lang];
 
@@ -1134,7 +1159,7 @@ export default function KrishiSetuPage() {
     setAuthError(null);
     setAuthSuccess(null);
 
-    const cleanMobile = authMobile.replace(/\D/g, "");
+    const cleanMobile = normalizeMobileClient(authMobile);
     if (!/^\d{10}$/.test(cleanMobile)) {
       setAuthError("Enter a valid 10-digit registered mobile number.");
       return;
@@ -1186,7 +1211,7 @@ export default function KrishiSetuPage() {
     setAuthError(null);
     setAuthSuccess(null);
 
-    const cleanMobile = authMobile.replace(/\D/g, "");
+    const cleanMobile = normalizeMobileClient(authMobile);
     const cleanOtp = resetOtpInput.replace(/\D/g, "");
 
     if (!/^\d{6}$/.test(cleanOtp)) {
@@ -1269,7 +1294,7 @@ export default function KrishiSetuPage() {
     setAuthError(null);
     setAuthSuccess(null);
 
-    const cleanMobile = authMobile.replace(/\D/g, "");
+    const cleanMobile = normalizeMobileClient(authMobile);
     if (!/^\d{10}$/.test(cleanMobile)) {
       setAuthError("Enter a valid 10-digit mobile number.");
       return;
@@ -1303,6 +1328,10 @@ export default function KrishiSetuPage() {
           });
           if (res.ok) {
             const data = await res.json();
+            setRegisteredFarmers((prev) => ({
+              ...prev,
+              [cleanMobile]: { ...data.farmer, password: authPassword },
+            }));
             applySignedInFarmer(data.farmer);
             setAuthLoading(false);
             return;
@@ -1313,7 +1342,7 @@ export default function KrishiSetuPage() {
             return;
           }
         } catch {
-          // Fallback to local session state when backend is offline
+          // Backend unreachable: persist locally in localStorage
         }
 
         const localAccount: FarmerAccount = {
@@ -1337,17 +1366,39 @@ export default function KrishiSetuPage() {
           });
           if (res.ok) {
             const data = await res.json();
+            setRegisteredFarmers((prev) => ({
+              ...prev,
+              [cleanMobile]: { ...data.farmer, password: authPassword },
+            }));
             applySignedInFarmer(data.farmer);
             setAuthLoading(false);
             return;
           }
+          const errData = await res.json().catch(() => null);
+          if (res.status === 404) {
+            setAuthError(
+              errData?.detail || "This mobile number is not registered yet. Please sign up first."
+            );
+            setAuthLoading(false);
+            return;
+          }
+          if (res.status === 401) {
+            setAuthError(errData?.detail || "Incorrect password. Please try again.");
+            setAuthLoading(false);
+            return;
+          }
         } catch {
-          // Fallback to local session state when backend is offline
+          // Backend unreachable: verify against localStorage registered farmers
         }
 
         const existing = registeredFarmers[cleanMobile];
-        if (!existing || existing.password !== authPassword) {
-          setAuthError("Invalid mobile number or password.");
+        if (!existing) {
+          setAuthError("This mobile number is not registered yet. Please sign up first.");
+          setAuthLoading(false);
+          return;
+        }
+        if (existing.password !== authPassword) {
+          setAuthError("Incorrect password. Please try again or use Forgot Password.");
           setAuthLoading(false);
           return;
         }

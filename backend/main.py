@@ -1,7 +1,9 @@
 import io
+import json
 import os
 import secrets
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from typing import Dict
 
 import jwt
@@ -16,7 +18,7 @@ from pydantic import BaseModel, Field
 app = FastAPI(
     title="KrishiSetu (FasalPool) API",
     description="Backend API for farmer registration, authentication, password reset, NRP pooling, and crop disease/grading scan.",
-    version="1.1.0",
+    version="1.2.0",
 )
 
 app.add_middleware(
@@ -36,33 +38,56 @@ ALGORITHM = "HS256"
 ACCESS_TOKEN_EXPIRE_MINUTES = 60
 OTP_EXPIRE_MINUTES = 10
 
+DB_FILE = Path(__file__).resolve().parent / "farmers_db.json"
+
 pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/auth/signin")
 
-# In-memory farmer store & OTP reset store (swap with PostgreSQL/SQLite for persistent storage)
-farmers_by_mobile: Dict[str, dict] = {}
+
+def load_farmers() -> Dict[str, dict]:
+    if not DB_FILE.exists():
+        return {}
+    try:
+        raw = json.loads(DB_FILE.read_text(encoding="utf-8"))
+        return raw if isinstance(raw, dict) else {}
+    except Exception:
+        return {}
+
+
+def save_farmers(store: Dict[str, dict]) -> None:
+    DB_FILE.write_text(json.dumps(store, indent=2), encoding="utf-8")
+
+
+farmers_by_mobile: Dict[str, dict] = load_farmers()
 reset_otps_by_mobile: Dict[str, dict] = {}
+
+
+def normalize_mobile(raw_mobile: str) -> str:
+    digits = "".join(ch for ch in raw_mobile if ch.isdigit())
+    if len(digits) > 10 and digits.startswith("91"):
+        digits = digits[-10:]
+    return digits
 
 
 class FarmerRegisterRequest(BaseModel):
     full_name: str = Field(..., min_length=2, max_length=100)
-    mobile: str = Field(..., pattern=r"^\d{10}$")
+    mobile: str = Field(..., min_length=10, max_length=15)
     district: str = Field(..., min_length=2, max_length=80)
     village_block: str = Field(..., min_length=2, max_length=100)
     password: str = Field(..., min_length=8, max_length=128)
 
 
 class FarmerLoginRequest(BaseModel):
-    mobile: str = Field(..., pattern=r"^\d{10}$")
+    mobile: str = Field(..., min_length=10, max_length=15)
     password: str = Field(..., min_length=8, max_length=128)
 
 
 class ForgotPasswordRequest(BaseModel):
-    mobile: str = Field(..., pattern=r"^\d{10}$")
+    mobile: str = Field(..., min_length=10, max_length=15)
 
 
 class ResetPasswordRequest(BaseModel):
-    mobile: str = Field(..., pattern=r"^\d{10}$")
+    mobile: str = Field(..., min_length=10, max_length=15)
     otp: str = Field(..., pattern=r"^\d{6}$")
     new_password: str = Field(..., min_length=8, max_length=128)
 
@@ -73,6 +98,8 @@ def create_access_token(mobile: str) -> str:
 
 
 def get_current_farmer(token: str = Depends(oauth2_scheme)) -> dict:
+    global farmers_by_mobile
+    farmers_by_mobile = load_farmers()
     try:
         payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
         mobile = payload.get("sub")
@@ -96,7 +123,14 @@ def health_check():
 
 @app.post("/auth/signup", status_code=status.HTTP_201_CREATED)
 def farmer_signup(data: FarmerRegisterRequest):
-    clean_mobile = data.mobile.strip()
+    global farmers_by_mobile
+    farmers_by_mobile = load_farmers()
+    clean_mobile = normalize_mobile(data.mobile)
+    if len(clean_mobile) != 10:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Enter a valid 10-digit mobile number",
+        )
     if clean_mobile in farmers_by_mobile:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -112,6 +146,7 @@ def farmer_signup(data: FarmerRegisterRequest):
         "role": "farmer",
     }
     farmers_by_mobile[clean_mobile] = farmer
+    save_farmers(farmers_by_mobile)
     token = create_access_token(clean_mobile)
 
     return {
@@ -129,12 +164,26 @@ def farmer_signup(data: FarmerRegisterRequest):
 
 @app.post("/auth/signin")
 def farmer_signin(data: FarmerLoginRequest):
-    clean_mobile = data.mobile.strip()
+    global farmers_by_mobile
+    farmers_by_mobile = load_farmers()
+    clean_mobile = normalize_mobile(data.mobile)
+    if len(clean_mobile) != 10:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Enter a valid 10-digit mobile number",
+        )
+
     farmer = farmers_by_mobile.get(clean_mobile)
-    if not farmer or not pwd_context.verify(data.password, farmer["hashed_password"]):
+    if not farmer:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="This mobile number is not registered yet. Please sign up first.",
+        )
+
+    if not pwd_context.verify(data.password, farmer["hashed_password"]):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid mobile number or password",
+            detail="Incorrect password. Please try again or use Forgot Password.",
         )
 
     token = create_access_token(clean_mobile)
@@ -153,7 +202,9 @@ def farmer_signin(data: FarmerLoginRequest):
 
 @app.post("/auth/forgot-password")
 def forgot_password(data: ForgotPasswordRequest):
-    clean_mobile = data.mobile.strip()
+    global farmers_by_mobile
+    farmers_by_mobile = load_farmers()
+    clean_mobile = normalize_mobile(data.mobile)
     if clean_mobile not in farmers_by_mobile:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -166,7 +217,6 @@ def forgot_password(data: ForgotPasswordRequest):
         "expires_at": datetime.now(timezone.utc) + timedelta(minutes=OTP_EXPIRE_MINUTES),
     }
 
-    # In production, dispatch `otp` via SMS gateway (e.g., MSG91 / Twilio) instead of returning `dev_otp`
     return {
         "message": "OTP sent to registered mobile number",
         "dev_otp": otp,
@@ -176,7 +226,9 @@ def forgot_password(data: ForgotPasswordRequest):
 
 @app.post("/auth/reset-password")
 def reset_password(data: ResetPasswordRequest):
-    clean_mobile = data.mobile.strip()
+    global farmers_by_mobile
+    farmers_by_mobile = load_farmers()
+    clean_mobile = normalize_mobile(data.mobile)
     farmer = farmers_by_mobile.get(clean_mobile)
     if not farmer:
         raise HTTPException(
@@ -199,6 +251,7 @@ def reset_password(data: ResetPasswordRequest):
         )
 
     farmer["hashed_password"] = pwd_context.hash(data.new_password)
+    save_farmers(farmers_by_mobile)
     del reset_otps_by_mobile[clean_mobile]
     return {"message": "Password reset successful"}
 

@@ -1,2323 +1,2631 @@
 "use client";
 
-import React, { useState, useMemo, useEffect } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import WeatherSkyAnimation, {
+  TimePeriod,
+  WeatherCondition,
+} from "@/components/WeatherSkyAnimation";
 
-type MainTab = "pooling" | "produce" | "scan";
-type Lang = "en" | "or" | "hi";
-type AuthMode = "signin" | "signup" | "forgot";
-type ScanDiagnosisKey =
-  | "leaf_spot"
-  | "leaf_healthy"
-  | "tomato_lesion"
-  | "tomato_healthy"
-  | "yellow_fruit_spot"
-  | "yellow_fruit_healthy"
-  | "general_crop_spot"
-  | "general_crop_healthy";
+export type LangCode = "en" | "or" | "hi";
+export type ActiveTab = "pooling" | "search" | "disease";
 
-interface ProduceItem {
+const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+const DEALERS_POLL_MS = 5 * 60 * 1000;
+const PRICES_POLL_MS = 10 * 60 * 1000;
+
+const formatPerKg = (ratePerQtl: number): string =>
+  (ratePerQtl / 100).toFixed(2);
+
+export interface OdishaDistrictItem {
   id: string;
-  category: "Vegetables" | "Fruits" | "Field Crops";
-  name: Record<Lang, string>;
-  ratePerQtl: number;
-  grade: string;
-  trendTag: Record<Lang, string>;
-  avgUnitWeightGrams: number;
-  mandiFreightPerQtl: number;
+  nameEn: string;
+  nameOr: string;
+  nameHi: string;
+  hub: string;
+  buyer: string;
+  lat: number;
+  lon: number;
+  distanceKm: number;
+  soloFreightPerQtl: number;
   pooledFreightPerQtl: number;
-  buyerName: Record<Lang, string>;
-  buyerDistanceKm: number;
 }
 
-interface DiseaseReport {
-  condition: string;
-  gradeStatus: string;
-  confidence: string;
-  isHealthy: boolean;
-  symptoms: string[];
-  causes: string[];
-  prevention: string[];
-  treatment: string[];
+export const ODISHA_DISTRICTS: OdishaDistrictItem[] = [
+  { id: "khordha", nameEn: "Bhubaneswar • Khordha", nameOr: "ଭୁବନେଶ୍ୱର • ଖୋର୍ଦ୍ଧା", nameHi: "भुवनेश्वर • खोरधा", hub: "Bhubaneswar Hub", buyer: "Reliance Fresh / FPO Hub (Bhubaneswar)", lat: 20.2961, lon: 85.8245, distanceKm: 12.4, soloFreightPerQtl: 125, pooledFreightPerQtl: 55 },
+  { id: "cuttack", nameEn: "Cuttack • Chhatra Bazar", nameOr: "କଟକ • ଛତ୍ର ବଜାର", nameHi: "कटक • छत्र बाजार", hub: "Chhatra Bazar", buyer: "Mother Dairy Safal Hub (Cuttack)", lat: 20.4625, lon: 85.883, distanceKm: 18.2, soloFreightPerQtl: 135, pooledFreightPerQtl: 58 },
+  { id: "puri", nameEn: "Puri • Pipili Hub", nameOr: "ପୁରୀ • ପିପିଲି ହବ୍", nameHi: "पुरी • पिपिली हब", hub: "Pipili Hub", buyer: "Odisha State Civil Supplies (Puri)", lat: 19.8135, lon: 85.8312, distanceKm: 24.5, soloFreightPerQtl: 145, pooledFreightPerQtl: 62 },
+  { id: "sambalpur", nameEn: "Sambalpur • Krishi Bazar", nameOr: "ସମ୍ବଲପୁର • କୃଷି ବଜାର", nameHi: "संबलपुर • कृषि बाजार", hub: "Krishi Bazar", buyer: "Western Odisha FPO Aggregator (Sambalpur)", lat: 21.4669, lon: 83.9812, distanceKm: 16.0, soloFreightPerQtl: 140, pooledFreightPerQtl: 60 },
+  { id: "ganjam", nameEn: "Berhampur • Ganjam", nameOr: "ବ୍ରହ୍ମପୁର • ଗଞ୍ଜାମ", nameHi: "बरहामपुर • गंजाम", hub: "Berhampur Hub", buyer: "South Odisha Cold Chain Hub (Berhampur)", lat: 19.315, lon: 84.7941, distanceKm: 19.5, soloFreightPerQtl: 138, pooledFreightPerQtl: 59 },
+  { id: "angul", nameEn: "Angul • Angul Mandi", nameOr: "ଅନୁଗୋଳ • ଅନୁଗୋଳ ମଣ୍ଡି", nameHi: "अनुगुल • अनुगुल मंडी", hub: "Angul Mandi", buyer: "Angul Industrial Township FPO Hub", lat: 20.8444, lon: 85.1511, distanceKm: 14.8, soloFreightPerQtl: 130, pooledFreightPerQtl: 57 },
+  { id: "balangir", nameEn: "Balangir • Balangir Hub", nameOr: "ବଲାଙ୍ଗୀର • ବଲାଙ୍ଗୀର ହବ୍", nameHi: "बलांगीर • बलांगीर हब", hub: "Balangir Hub", buyer: "Koshal Agri-Horti Collective (Balangir)", lat: 20.7074, lon: 83.4903, distanceKm: 21.3, soloFreightPerQtl: 148, pooledFreightPerQtl: 64 },
+  { id: "balasore", nameEn: "Balasore • Balasore Hub", nameOr: "ବାଲେଶ୍ବର • ବାଲେଶ୍ବର ହବ୍", nameHi: "बालेश्वर • बालेश्वर हब", hub: "Balasore Hub", buyer: "North Coastal Produce Hub (Balasore)", lat: 21.4934, lon: 86.9135, distanceKm: 15.6, soloFreightPerQtl: 132, pooledFreightPerQtl: 56 },
+  { id: "bargarh", nameEn: "Bargarh • Bargarh Mandi", nameOr: "ବରଗଡ଼ • ବରଗଡ଼ ମଣ୍ଡି", nameHi: "बरगढ़ • बरगढ़ मंडी", hub: "Bargarh Mandi", buyer: "Hirakud Command FPO Cluster (Bargarh)", lat: 21.3413, lon: 83.6295, distanceKm: 13.5, soloFreightPerQtl: 128, pooledFreightPerQtl: 54 },
+  { id: "bhadrak", nameEn: "Bhadrak • Bhadrak Hub", nameOr: "ଭଦ୍ରକ • ଭଦ୍ରକ ହବ୍", nameHi: "भद्रक • भद्रक हब", hub: "Bhadrak Hub", buyer: "Salandi Valley FPO Hub (Bhadrak)", lat: 21.0574, lon: 86.4963, distanceKm: 17.4, soloFreightPerQtl: 134, pooledFreightPerQtl: 58 },
+  { id: "boudh", nameEn: "Boudh • Boudh Hub", nameOr: "ବୌଦ୍ଧ • ବୌଦ୍ଧ ହବ୍", nameHi: "बौद्ध • बौद्ध हब", hub: "Boudh Hub", buyer: "Mahanadi Central FPO Hub (Boudh)", lat: 20.8359, lon: 84.3249, distanceKm: 22.0, soloFreightPerQtl: 150, pooledFreightPerQtl: 65 },
+  { id: "deogarh", nameEn: "Deogarh • Deogarh Hub", nameOr: "ଦେବଗଡ଼ • ଦେବଗଡ଼ ହବ୍", nameHi: "देवगढ़ • देवगढ़ हब", hub: "Deogarh Hub", buyer: "Pradhanpat Agri Cluster (Deogarh)", lat: 21.5378, lon: 84.7339, distanceKm: 25.1, soloFreightPerQtl: 155, pooledFreightPerQtl: 68 },
+  { id: "dhenkanal", nameEn: "Dhenkanal • Dhenkanal Hub", nameOr: "ଢେଙ୍କାନାଳ • ଢେଙ୍କାନାଳ ହବ୍", nameHi: "ढेंकानाल • ढेंकानाल हब", hub: "Dhenkanal Hub", buyer: "Kapilash Farmer Producer Hub (Dhenkanal)", lat: 20.6505, lon: 85.5981, distanceKm: 16.9, soloFreightPerQtl: 132, pooledFreightPerQtl: 56 },
+  { id: "gajapati", nameEn: "Paralakhemundi • Gajapati", nameOr: "ପାରଳାଖେମୁଣ୍ଡି • ଗଜପତି", nameHi: "पारलाखेमुंडी • गजपति", hub: "Paralakhemundi Hub", buyer: "Mahendragiri Spice & Horti Hub (Gajapati)", lat: 18.7847, lon: 84.0933, distanceKm: 27.4, soloFreightPerQtl: 160, pooledFreightPerQtl: 70 },
+  { id: "jagatsinghpur", nameEn: "Jagatsinghpur • Jagatsinghpur Hub", nameOr: "ଜଗତସିଂହପୁର • ଜଗତସିଂହପୁର ହବ୍", nameHi: "जगतसिंहपुर • जगतसिंहपुर हब", hub: "Jagatsinghpur Hub", buyer: "Paradip Port Supply FPO (Jagatsinghpur)", lat: 20.2549, lon: 86.1706, distanceKm: 14.2, soloFreightPerQtl: 126, pooledFreightPerQtl: 55 },
+  { id: "jajpur", nameEn: "Jajpur • Jajpur Hub", nameOr: "ଯାଜପୁର • ଯାଜପୁର ହବ୍", nameHi: "जाजपुर • जाजपुर हब", hub: "Jajpur Hub", buyer: "Kalinganagar Institutional Hub (Jajpur)", lat: 20.8378, lon: 86.3377, distanceKm: 15.9, soloFreightPerQtl: 130, pooledFreightPerQtl: 56 },
+  { id: "jharsuguda", nameEn: "Jharsuguda • Jharsuguda Hub", nameOr: "ଝାରସୁଗୁଡ଼ା • ଝାରସୁଗୁଡ଼ା ହବ୍", nameHi: "झारसुगुड़ा • झारसुगुड़ा हब", hub: "Jharsuguda Hub", buyer: "Ib Valley Agri Logistics Hub (Jharsuguda)", lat: 21.8554, lon: 84.0062, distanceKm: 13.8, soloFreightPerQtl: 129, pooledFreightPerQtl: 55 },
+  { id: "kalahandi", nameEn: "Bhawanipatna • Kalahandi", nameOr: "ଭବାନୀପାଟଣା • କଳାହାଣ୍ଡି", nameHi: "भवानीपटना • कालाहांडी", hub: "Bhawanipatna Hub", buyer: "Indravati Mega FPO Cluster (Kalahandi)", lat: 19.9073, lon: 83.1649, distanceKm: 23.6, soloFreightPerQtl: 152, pooledFreightPerQtl: 65 },
+  { id: "kandhamal", nameEn: "Phulbani • Kandhamal", nameOr: "ଫୁଲବାଣୀ • କନ୍ଧମାଳ", nameHi: "फुलबनी • कंधमाल", hub: "Phulbani Hub", buyer: "KASAM Organic & Turmeric Hub (Kandhamal)", lat: 20.4781, lon: 84.2336, distanceKm: 29.0, soloFreightPerQtl: 165, pooledFreightPerQtl: 72 },
+  { id: "kendrapara", nameEn: "Kendrapara • Kendrapara Hub", nameOr: "କେନ୍ଦ୍ରାପଡ଼ା • କେନ୍ଦ୍ରାପଡ଼ା ହବ୍", nameHi: "केंद्रापाड़ा • केंद्रापाड़ा हब", hub: "Kendrapara Hub", buyer: "Bhitarkanika Delta FPO Hub (Kendrapara)", lat: 20.5015, lon: 86.4225, distanceKm: 18.7, soloFreightPerQtl: 136, pooledFreightPerQtl: 59 },
+  { id: "keonjhar", nameEn: "Keonjhar • Keonjhar Hub", nameOr: "କେନ୍ଦୁଝର • କେନ୍ଦୁଝର ହବ୍", nameHi: "केंदुझर • केंदुझर हब", hub: "Keonjhar Hub", buyer: "Baitarani Highland Horti Hub (Keonjhar)", lat: 21.6289, lon: 85.5817, distanceKm: 24.2, soloFreightPerQtl: 149, pooledFreightPerQtl: 64 },
+  { id: "koraput", nameEn: "Jeypore • Koraput", nameOr: "ଜୟପୁର • କୋରାପୁଟ", nameHi: "जयपुर • कोरापुट", hub: "Jeypore Hub", buyer: "Koraput Valley Vegetable & Coffee Hub", lat: 18.8563, lon: 82.5716, distanceKm: 26.5, soloFreightPerQtl: 158, pooledFreightPerQtl: 68 },
+  { id: "malkangiri", nameEn: "Malkangiri • Malkangiri Hub", nameOr: "ମାଲକାନଗିରି • ମାଲକାନଗିରି ହବ୍", nameHi: "मालकानगिरी • मालकानगिरी हब", hub: "Malkangiri Hub", buyer: "Sabari Basin Tribal FPO Hub (Malkangiri)", lat: 18.3436, lon: 81.8825, distanceKm: 31.2, soloFreightPerQtl: 170, pooledFreightPerQtl: 74 },
+  { id: "mayurbhanj", nameEn: "Baripada • Mayurbhanj", nameOr: "ବାରିପଦା • ମୟୂରଭଞ୍ଜ", nameHi: "बारीपदा • मयूरभंज", hub: "Baripada Hub", buyer: "Similipal Foothills FPO Hub (Mayurbhanj)", lat: 21.9319, lon: 86.7466, distanceKm: 20.4, soloFreightPerQtl: 142, pooledFreightPerQtl: 61 },
+  { id: "nabarangpur", nameEn: "Nabarangpur • Nabarangpur Hub", nameOr: "ନବରଙ୍ଗପୁର • ନବରଙ୍ଗପୁର ହବ୍", nameHi: "नबरंगपुर • नबरंगपुर हब", hub: "Nabarangpur Hub", buyer: "Umerkote Maize & Horti Hub (Nabarangpur)", lat: 19.2311, lon: 82.5483, distanceKm: 25.8, soloFreightPerQtl: 156, pooledFreightPerQtl: 67 },
+  { id: "nayagarh", nameEn: "Nayagarh • Nayagarh Hub", nameOr: "ନୟାଗଡ଼ • ନୟାଗଡ଼ ହବ୍", nameHi: "नयागढ़ • नयागढ़ हब", hub: "Nayagarh Hub", buyer: "Odagaon Pulses & Veg Hub (Nayagarh)", lat: 20.1232, lon: 85.1037, distanceKm: 17.1, soloFreightPerQtl: 135, pooledFreightPerQtl: 58 },
+  { id: "nuapada", nameEn: "Nuapada • Nuapada Hub", nameOr: "ନୂଆପଡ଼ା • ନୂଆପଡ଼ା ହବ୍", nameHi: "नुआपाड़ा • नुआपाड़ा हब", hub: "Nuapada Hub", buyer: "Khariar Road Agri-Cluster (Nuapada)", lat: 20.8087, lon: 82.5367, distanceKm: 24.9, soloFreightPerQtl: 154, pooledFreightPerQtl: 66 },
+  { id: "rayagada", nameEn: "Rayagada • Rayagada Hub", nameOr: "ରାୟଗଡ଼ା • ରାୟଗଡ଼ା ହବ୍", nameHi: "रायगढ़ा • रायगढ़ा हब", hub: "Rayagada Hub", buyer: "Nagavali Valley FPO Hub (Rayagada)", lat: 19.1712, lon: 83.4163, distanceKm: 23.1, soloFreightPerQtl: 150, pooledFreightPerQtl: 65 },
+  { id: "subarnapur", nameEn: "Sonepur • Subarnapur", nameOr: "ସୋନପୁର • ସୁବର୍ଣ୍ଣପୁର", nameHi: "सोनपुर • सुवर्णपुर", hub: "Sonepur Hub", buyer: "Tel-Mahanadi Confluence FPO (Subarnapur)", lat: 20.8327, lon: 83.9167, distanceKm: 19.8, soloFreightPerQtl: 140, pooledFreightPerQtl: 60 },
+  { id: "sundargarh", nameEn: "Rourkela • Sundargarh", nameOr: "ରାଉରକେଲା • ସୁନ୍ଦରଗଡ଼", nameHi: "राउरकेला • सुंदरगढ़", hub: "Rourkela Hub", buyer: "Rourkela Steel City Institutional Hub", lat: 22.2604, lon: 84.8536, distanceKm: 15.2, soloFreightPerQtl: 134, pooledFreightPerQtl: 57 },
+];
+
+interface ProduceCatalogItem {
+  id: string;
+  name: string;
+  nameOr: string;
+  nameHi: string;
+  category: "Vegetable" | "Fruit" | "Crop";
+  grade: "Grade A" | "Grade B";
+  ratePerQtl: number;
+  demandTrend: string;
 }
 
-interface FarmerAccount {
-  full_name: string;
-  mobile: string;
-  district: string;
-  village_block: string;
-  role: string;
-}
+const PRODUCE_CATALOG: ProduceCatalogItem[] = [
+  { id: "tomato", name: "Tomato Hybrid", nameOr: "ଟମାଟୋ", nameHi: "टमाटर", category: "Vegetable", grade: "Grade A", ratePerQtl: 820, demandTrend: "+12% High" },
+  { id: "brinjal", name: "Purple Brinjal", nameOr: "ବାଇଗଣ", nameHi: "बैंगन", category: "Vegetable", grade: "Grade A", ratePerQtl: 960, demandTrend: "+8% Steady" },
+  { id: "okra", name: "Green Okra (Bhindi)", nameOr: "ଭେଣ୍ଡି", nameHi: "भिंडी", category: "Vegetable", grade: "Grade A", ratePerQtl: 1120, demandTrend: "+15% Surge" },
+  { id: "onion", name: "Red Onion", nameOr: "ପିଆଜ", nameHi: "प्याज", category: "Vegetable", grade: "Grade B", ratePerQtl: 1380, demandTrend: "+6% Stable" },
+  { id: "banana", name: "Cavendish & Sabri Banana", nameOr: "କଦଳୀ", nameHi: "केला", category: "Fruit", grade: "Grade A", ratePerQtl: 1450, demandTrend: "+11% High" },
+  { id: "mango", name: "Banganapalli & Amrapali Mango", nameOr: "ଆମ୍ବ", nameHi: "आम", category: "Fruit", grade: "Grade A", ratePerQtl: 2600, demandTrend: "+18% Peak" },
+  { id: "papaya", name: "Red Lady Papaya", nameOr: "ଅମୃତଭଣ୍ଡା", nameHi: "पपीता", category: "Fruit", grade: "Grade A", ratePerQtl: 1180, demandTrend: "+9% Steady" },
+  { id: "paddy", name: "Swarna Paddy", nameOr: "ଧାନ", nameHi: "धान", category: "Crop", grade: "Grade A", ratePerQtl: 2183, demandTrend: "MSP Assured" },
+  { id: "maize", name: "Yellow Maize", nameOr: "ମକା", nameHi: "मक्का", category: "Crop", grade: "Grade A", ratePerQtl: 1920, demandTrend: "+10% Feed Demand" },
+  { id: "turmeric", name: "Kandhamal Haldi (Turmeric)", nameOr: "ହଳଦୀ", nameHi: "हल्दी", category: "Crop", grade: "Grade A", ratePerQtl: 7800, demandTrend: "+14% GI Demand" },
+];
 
 interface PoolMember {
   id: string;
-  farmerName: string;
-  village: string;
-  quantityQtl: number;
+  name: string;
+  cluster: string;
+  distanceKm: number;
+  phone: string;
+  weightKg: number;
 }
 
-const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
-const FARMERS_STORAGE_KEY = "krishisetu_farmers_v1";
-
-function normalizeMobileClient(raw: string): string {
-  const digits = raw.replace(/\D/g, "");
-  if (digits.length > 10 && digits.startsWith("91")) {
-    return digits.slice(-10);
-  }
-  return digits;
-}
-
-const ODISHA_DISTRICTS: { value: string; label: Record<Lang, string> }[] = [
-  {
-    value: "Bhubaneswar • Khordha",
-    label: {
-      en: "Bhubaneswar • Khordha",
-      or: "ଭୁବନେଶ୍ୱର • ଖୋର୍ଦ୍ଧା",
-      hi: "भुवनेश्वर • खुर्दा",
-    },
-  },
-  { value: "Angul", label: { en: "Angul", or: "ଅନୁଗୁଳ", hi: "अनुगुल" } },
-  { value: "Balangir", label: { en: "Balangir", or: "ବଲାଙ୍ଗୀର", hi: "बलांगीर" } },
-  { value: "Balasore", label: { en: "Balasore", or: "ବାଲେଶ୍ୱର", hi: "बालासोर" } },
-  { value: "Bargarh", label: { en: "Bargarh", or: "ବରଗଡ଼", hi: "बरगढ़" } },
-  { value: "Bhadrak", label: { en: "Bhadrak", or: "ଭଦ୍ରକ", hi: "भद्रक" } },
-  { value: "Boudh", label: { en: "Boudh", or: "ବୌଦ୍ଧ", hi: "बौद्ध" } },
-  { value: "Cuttack", label: { en: "Cuttack", or: "କଟକ", hi: "कटक" } },
-  { value: "Deogarh", label: { en: "Deogarh", or: "ଦେବଗଡ଼", hi: "देवगढ़" } },
-  { value: "Dhenkanal", label: { en: "Dhenkanal", or: "ଢେଙ୍କାନାଳ", hi: "ढेंकानाल" } },
-  { value: "Gajapati", label: { en: "Gajapati", or: "ଗଜପତି", hi: "गजपति" } },
-  { value: "Ganjam", label: { en: "Ganjam", or: "ଗଞ୍ଜାମ", hi: "गंजाम" } },
-  { value: "Jagatsinghpur", label: { en: "Jagatsinghpur", or: "ଜଗତସିଂହପୁର", hi: "जगतसिंहपुर" } },
-  { value: "Jajpur", label: { en: "Jajpur", or: "ଯାଜପୁର", hi: "जाजपुर" } },
-  { value: "Jharsuguda", label: { en: "Jharsuguda", or: "ଝାରସୁଗୁଡ଼ା", hi: "झारसुगुड़ा" } },
-  { value: "Kalahandi", label: { en: "Kalahandi", or: "କଳାହାଣ୍ଡି", hi: "कालाहांडी" } },
-  { value: "Kandhamal", label: { en: "Kandhamal", or: "କନ୍ଧମାଳ", hi: "कंधमाल" } },
-  { value: "Kendrapara", label: { en: "Kendrapara", or: "କେନ୍ଦ୍ରାପଡ଼ା", hi: "केंद्रापाड़ा" } },
-  { value: "Kendujhar", label: { en: "Kendujhar", or: "କେନ୍ଦୁଝର", hi: "केंदुझर" } },
-  { value: "Koraput", label: { en: "Koraput", or: "କୋରାପୁଟ", hi: "कोरापुट" } },
-  { value: "Malkangiri", label: { en: "Malkangiri", or: "ମାଲକାନଗିରି", hi: "मालकानगिरी" } },
-  { value: "Mayurbhanj", label: { en: "Mayurbhanj", or: "ମୟୂରଭଞ୍ଜ", hi: "मयूरभंज" } },
-  { value: "Nabarangpur", label: { en: "Nabarangpur", or: "ନବରଙ୍ଗପୁର", hi: "नबरंगपुर" } },
-  { value: "Nayagarh", label: { en: "Nayagarh", or: "ନୟାଗଡ଼", hi: "नयागढ़" } },
-  { value: "Nuapada", label: { en: "Nuapada", or: "ନୂଆପଡ଼ା", hi: "नुआपाड़ा" } },
-  { value: "Puri", label: { en: "Puri", or: "ପୁରୀ", hi: "पुरी" } },
-  { value: "Rayagada", label: { en: "Rayagada", or: "ରାୟଗଡ଼ା", hi: "रायगढ़ा" } },
-  { value: "Sambalpur", label: { en: "Sambalpur", or: "ସମ୍ବଲପୁର", hi: "संबलपुर" } },
-  { value: "Subarnapur", label: { en: "Subarnapur", or: "ସୁବର୍ଣ୍ଣପୁର", hi: "सुवर्णपुर" } },
-  { value: "Sundargarh", label: { en: "Sundargarh", or: "ସୁନ୍ଦରଗଡ଼", hi: "सुंदरगढ़" } },
+const INITIAL_MEMBERS: PoolMember[] = [
+  { id: "m1", name: "Debashis Jena", cluster: "Pipili Cluster", distanceKm: 4.2, phone: "94370-28415", weightKg: 2400 },
+  { id: "m2", name: "Mamata Rout", cluster: "Jatni Cluster", distanceKm: 6.8, phone: "98612-53904", weightKg: 2200 },
+  { id: "m3", name: "Santosh Tripathy", cluster: "Balianta Cluster", distanceKm: 5.1, phone: "99374-71628", weightKg: 2200 },
 ];
 
-const CATEGORY_LABELS: Record<"Vegetables" | "Fruits" | "Field Crops", Record<Lang, string>> = {
-  Vegetables: { en: "Vegetables", or: "ପନିପରିବା", hi: "सब्जियां" },
-  Fruits: { en: "Fruits", or: "ଫଳ", hi: "फल" },
-  "Field Crops": { en: "Field Crops", or: "କ୍ଷେତ ଫସଲ", hi: "मैदानी फसलें" },
-};
+interface DealerRecord {
+  id: string;
+  name: string;
+  hub: string;
+  phone: string;
+  distanceKm: number;
+}
 
-const UI_TEXT: Record<
-  Lang,
-  {
-    districtPrefix: string;
-    signInBtn: string;
-    signUpBtn: string;
-    signOutBtn: string;
-    showPasswordBtn: string;
-    hidePasswordBtn: string;
-    forgotPasswordLink: string;
-    resetPasswordTitle: string;
-    resetPasswordSub: string;
-    sendOtpBtn: string;
-    otpPlaceholder: string;
-    newPasswordPlaceholder: string;
-    confirmNewPasswordPlaceholder: string;
-    resetPasswordBtn: string;
-    backToSignIn: string;
-    farmerAccountTitle: string;
-    farmerAccountSub: string;
-    fullNameLabel: string;
-    mobileLabel: string;
-    passwordLabel: string;
-    createFarmerBtn: string;
-    loginFarmerBtn: string;
-    tabPooling: string;
-    tabProduce: string;
-    tabScan: string;
-    netRealization: string;
-    savedLabel: string;
-    hubLabel: string;
-    lotLabel: string;
-    activeProduce: string;
-    clusterPool: string;
-    aggregatedLabel: string;
-    volumeLabel: string;
-    waterfallTitle: string;
-    perQuintal: string;
-    traditionalMandi: string;
-    highCuts: string;
-    grossRate: string;
-    soloFreight: string;
-    mandiCess2: string;
-    agentComm6: string;
-    weighmentShrinkage: string;
-    netInHand: string;
-    pooledDirect: string;
-    perQtlGain: string;
-    institutionalOffer: string;
-    sharedFreight: string;
-    mandiCess: string;
-    waivedZero: string;
-    middlemanComm: string;
-    directZero: string;
-    crateGradingFee: string;
-    trueNetNrp: string;
-    joinPoolTitle: string;
-    farmerNamePlaceholder: string;
-    villagePlaceholder: string;
-    qtyPlaceholder: string;
-    phonePlaceholder: string;
-    poolLotsBtn: string;
-    matchedBuyerTag: string;
-    directBuyerPrefix: string;
-    kmAway: string;
-    farmgatePickup: string;
-    noMandiCess: string;
-    clusterFarmersTitle: string;
-    produceSearchTitle: string;
-    produceSearchSub: string;
-    allFilter: string;
-    searchPlaceholder: string;
-    lotWeightLabel: string;
-    estValueLabel: string;
-    estCountLabel: string;
-    bulkGrain: string;
-    scanTitle: string;
-    scanSub: string;
-    uploadPrompt: string;
-    analyzingLabel: string;
-    symptomsHeading: string;
-    causesHeading: string;
-    preventionHeading: string;
-    treatmentHeading: string;
-  }
-> = {
+interface LiveWeatherReport {
+  tempC: number;
+  feelsLikeC: number;
+  humidity: number;
+  windKmh: number;
+  condition: WeatherCondition;
+  spraySafe: boolean;
+  locationLabel: string;
+  updatedAt: string;
+}
+
+interface ScanResultCard {
+  subject: string;
+  disease: string;
+  confidence: string;
+  severity: string;
+  causesAndSpread: string;
+  preventionSteps: string;
+  medicines: string;
+}
+
+interface AiMessageItem {
+  id: string;
+  role: "user" | "assistant";
+  text: string;
+  sourceQuery?: string;
+}
+
+const TRANSLATIONS = {
   en: {
+    brandTitle: "KrishiSetu",
+    brandSub: "FasalPool",
     districtPrefix: "District",
-    signInBtn: "Sign In",
-    signUpBtn: "Farmer Sign Up",
-    signOutBtn: "Sign Out",
-    showPasswordBtn: "Show",
-    hidePasswordBtn: "Hide",
-    forgotPasswordLink: "Forgot Password?",
-    resetPasswordTitle: "Reset Farmer Password",
-    resetPasswordSub: "Enter your registered 10-digit mobile number to verify an OTP and set a new password.",
-    sendOtpBtn: "Send 6-Digit OTP",
-    otpPlaceholder: "Enter 6-Digit OTP",
-    newPasswordPlaceholder: "New Password (min 8 characters)",
-    confirmNewPasswordPlaceholder: "Confirm New Password",
-    resetPasswordBtn: "Reset Password",
-    backToSignIn: "Back to Sign In",
-    farmerAccountTitle: "Farmer Sign In or Registration",
-    farmerAccountSub: "Sign in or register your farmer account to open KrishiSetu (FasalPool).",
-    fullNameLabel: "Farmer Full Name",
-    mobileLabel: "10-Digit Mobile Number",
-    passwordLabel: "Password (min 8 characters)",
-    createFarmerBtn: "Register & Open App",
-    loginFarmerBtn: "Sign In & Open App",
+    skyClear: "Clear Sky",
+    skyCloudy: "Partly Cloudy",
+    skyRain: "Rain / Shower",
+    spraySafe: "Spray Safe",
+    sprayCaution: "Hold Spray",
+    humidityLabel: "Humidity",
+    windLabel: "Wind",
+    feelsLikeLabel: "Feels",
+    gpsLive: "Exact GPS",
+    voiceIdle: "AI Voice Assistant",
+    voiceActive: "AI Assistant Open",
+    aiPanelTitle: "KrishiSetu AI Farm Companion",
+    aiPanelPlaceholder: "Talk to me — ask about crop prices, pooling, or weather...",
+    aiMicStart: "Speak",
+    aiMicListening: "Listening...",
+    aiSendBtn: "Send",
+    aiListenBtn: "Listen",
+    aiStopBtn: "Stop",
+    aiAutoSpeakOff: "Text Only (Silent)",
+    aiAutoSpeakOn: "Auto-Speak On",
+    aiPrompt1: "What's today's mandi rate?",
+    aiPrompt2: "How does 50 Qtl pooling help me?",
+    aiPrompt3: "Can I spray my crops today?",
+    aiWelcome:
+      "Namaskar! I'm here to help you like a local mandi companion. Ask me anything about crop prices, 50 Qtl truck pooling, or today's spray weather—and tap Listen only if you want me to read it out loud.",
     tabPooling: "FPO Cluster Pooling & NRP",
-    tabProduce: "Fruit, Veg, Crop & Weight Search",
-    tabScan: "Plant Disease & Grading Scan",
+    tabSearch: "Fruit, Veg, Crop & Weight Search",
+    tabDisease: "Plant Disease & Grading Scan",
+    badgeComm: "0% Mandi Commission",
+    badgeCommSub: "vs 6% APMC cut",
+    badgeTruck: "50 Qtl Full-Truck Tier",
+    badgePayout: "T+1 Direct Payout",
+    badgePayoutSub: "Verified farmgate lot",
     netRealization: "Net Realization",
-    savedLabel: "saved",
-    hubLabel: "Hub",
-    lotLabel: "Qtl Lot",
     activeProduce: "Active Produce",
+    selectProduceHint: "Select a vegetable, fruit, or crop",
+    activeProduceSearchPh: "Search vegetable, fruit, crop...",
+    noProduceMatch: "No matching vegetable, fruit, or crop found",
     clusterPool: "Cluster Pool",
-    aggregatedLabel: "kg aggregated",
     volumeLabel: "Volume",
+    aggregatedLabel: "aggregated",
+    lotLabel: "Lot",
+    searchTitle: "Search Fruits, Vegetables, Crops & Lot Weight Rates",
+    searchPlaceholder: "Search tomato, banana, paddy, haldi...",
+    lotWeightQtlPh: "Lot Weight (Qtl)",
+    estValueLabel: "Est. Value",
+    allCategories: "All Categories",
+    vegetables: "Vegetables",
+    fruits: "Fruits",
+    crops: "Field Crops",
+    weightLookupTitle: "Weight Lookup",
+    estPooledPayout: "Estimated Pooled Payout",
+    extraGainVsApmc: "Extra Gain vs APMC",
+    liveMandiSync: "Live Mandi Sync",
+    diseaseTitle: "Plant Disease & Crop Quality Scanner",
+    diseaseDesc:
+      "Drop a picture here, browse a file, or click a photo with your camera to scan for disease, causes, prevention, and medicines.",
+    cropOptionalPlaceholder: "Optional crop name (e.g. Tomato, Brinjal, Paddy)",
+    dropPictureTitle: "Drop the picture here",
+    dropPictureSub: "or click to browse JPG, PNG, or WEBP leaf/crop photo",
+    clickPhotoBtn: "Click Photo (Camera)",
+    capturePhotoBtn: "Capture Picture",
+    closeCameraBtn: "Close Camera",
+    cameraErrorText:
+      "Camera unavailable on this device or browser. Drop or select a photo above instead.",
+    runScanBtn: "Run Disease & Grade Scan",
+    scanningBtn: "Analyzing Picture...",
+    noImageText: "No leaf or crop picture dropped yet",
+    pictureOfLabel: "What the Picture Shows",
+    diseaseLabel: "Detected Disease",
+    severityLabel: "Severity",
+    causesLabel: "How It Causes & Spreads",
+    preventLabel: "How to Prevent & Stop Spread",
+    medicinesLabel: "Medicines & Fungicides",
+    notPlantFallback:
+      "This photo does not look like a plant, leaf, or crop. Please upload a clear plant photo.",
+    scanBackendError:
+      "Could not reach the backend API at /detect-disease. Make sure uvicorn is running on port 8000.",
     waterfallTitle: "Net Realized Price (NRP) Deduction Waterfall",
     perQuintal: "Per Quintal (100 kg)",
-    traditionalMandi: "Traditional APMC Mandi",
+    tradApmc: "Traditional APMC Mandi",
     highCuts: "High Cuts",
     grossRate: "Headline Gross Rate",
     soloFreight: "Solo Freight",
-    mandiCess2: "Mandi Cess (2%)",
-    agentComm6: "Agent Commission (6%)",
-    weighmentShrinkage: "Weighment / Shrinkage",
+    mandiCess: "Mandi Cess (2%)",
+    agentComm: "Agent Commission (6%)",
+    shrinkage: "Weighment / Shrinkage",
     netInHand: "Net In-Hand",
     pooledDirect: "KrishiSetu Pooled Direct",
-    perQtlGain: "/qtl",
-    institutionalOffer: "Institutional Offer",
+    instOffer: "Institutional Offer",
     sharedFreight: "Shared Cluster Freight",
-    mandiCess: "Mandi Cess",
-    waivedZero: "₹0 (Waived)",
-    middlemanComm: "Middleman Commission",
+    mandiCessZero: "Mandi Cess",
+    waived: "₹0 (Waived)",
+    middlemanZero: "Middleman Commission",
     directZero: "₹0 (Direct)",
-    crateGradingFee: "Crate & Grading Fee (1%)",
+    crateFee: "Crate & Grading Fee (1%)",
     trueNetNrp: "True Net NRP",
     joinPoolTitle: "Join FPO Cluster Pool",
-    farmerNamePlaceholder: "Farmer Name (e.g. Prakash Behera)",
-    villagePlaceholder: "Village / Block",
-    qtyPlaceholder: "Quantity in Quintals (e.g. 4.2)",
-    phonePlaceholder: "Phone (optional)",
-    poolLotsBtn: "Pool Lots & Unlock",
-    matchedBuyerTag: "Best Matched Institutional Buyer",
-    directBuyerPrefix: "Direct Institutional Buyer",
+    farmerNamePh: "Farmer Name (e.g. Debashis Jena)",
+    villagePh: "Village / Block",
+    weightPh: "Weight in kg (e.g. 450)",
+    distPh: "Distance km (e.g. 4.2)",
+    phonePh: "Phone (optional)",
+    poolBtn: "Pool Lots & Unlock",
+    bestBuyer: "BEST MATCHED INSTITUTIONAL BUYER",
+    liveSyncTag: "Live API Sync",
+    directBuyerSub: "Direct Institutional Buyer",
     kmAway: "km away",
-    farmgatePickup: "Farmgate Pickup",
-    noMandiCess: "No Mandi Cess",
-    clusterFarmersTitle: "Cluster Farmers in This Pool",
-    produceSearchTitle: "Fruit, Veg, Crop & Weight Search",
-    produceSearchSub: "Compare mandi rates, grades, and estimated piece counts across Odisha crops",
-    allFilter: "All",
-    searchPlaceholder: "Search onion, banana, mango, paddy, turmeric...",
-    lotWeightLabel: "Lot Weight (Qtl):",
-    estValueLabel: "Est. Value:",
-    estCountLabel: "Est. Count",
-    bulkGrain: "Bulk Grain",
-    scanTitle: "Plant Disease & Crop Grading Scan",
-    scanSub: "Upload a leaf, fruit, or vegetable image for instant AI grading and disease check",
-    uploadPrompt: "Click to upload crop or leaf photo",
-    analyzingLabel: "Analyzing leaf & produce visual features...",
-    symptomsHeading: "Symptoms",
-    causesHeading: "Likely Causes",
-    preventionHeading: "Prevention",
-    treatmentHeading: "Treatment & Action",
+    farmgateTag: "Farmgate Pickup",
+    noCessTag: "No Mandi Cess",
+    clusterFarmers: "Cluster Farmers in This Pool",
+    gainLabel: "Gain",
+    simTitle: "Interactive Freight & Diesel Sensitivity Simulator",
+    mandiRoute: "35 km Mandi Route",
+    harvestLotSize: "Harvest Lot Size",
+    quintals: "Quintals",
+    baseFreightRate: "Base Freight Rate",
+    roadFactorLabel: "Fuel & Odisha Road Factor",
+    soloFreightCap: "SOLO FREIGHT",
+    pooledFreightCap: "POOLED FREIGHT",
+    bulkSavingsCap: "BULK SAVINGS",
+    dispatchTitle: "Grade-wise Dispatch Plan",
   },
   or: {
+    brandTitle: "କୃଷିସେତୁ",
+    brandSub: "ଫସଲପୁଲ୍",
     districtPrefix: "ଜିଲ୍ଲା",
-    signInBtn: "ସାଇନ୍ ଇନ୍",
-    signUpBtn: "ଚାଷୀ ପଞ୍ଜୀକରଣ",
-    signOutBtn: "ଲଗ୍ ଆଉଟ୍",
-    showPasswordBtn: "ଦେଖନ୍ତୁ",
-    hidePasswordBtn: "ଲୁଚାନ୍ତୁ",
-    forgotPasswordLink: "ପାସୱାର୍ଡ ଭୁଲିଯାଇଛନ୍ତି କି?",
-    resetPasswordTitle: "ଚାଷୀ ପାସୱାର୍ଡ ରିସେଟ୍ କରନ୍ତୁ",
-    resetPasswordSub: "OTP ଯାଞ୍ଚ କରି ନୂଆ ପାସୱାର୍ଡ ସେଟ୍ କରିବାକୁ ଆପଣଙ୍କ ପଞ୍ଜୀକୃତ ୧୦-ଅଙ୍କ ମୋବାଇଲ୍ ନମ୍ବର ଦିଅନ୍ତୁ।",
-    sendOtpBtn: "୬-ଅଙ୍କ OTP ପଠାନ୍ତୁ",
-    otpPlaceholder: "୬-ଅଙ୍କ OTP ଦିଅନ୍ତୁ",
-    newPasswordPlaceholder: "ନୂଆ ପାସୱାର୍ଡ (ସର୍ବନିମ୍ନ ୮ ଅକ୍ଷର)",
-    confirmNewPasswordPlaceholder: "ନୂଆ ପାସୱାର୍ଡ ନିଶ୍ଚିତ କରନ୍ତୁ",
-    resetPasswordBtn: "ପାସୱାର୍ଡ ରିସେଟ୍ କରନ୍ତୁ",
-    backToSignIn: "ସାଇନ୍ ଇନ୍‌କୁ ଫେରନ୍ତୁ",
-    farmerAccountTitle: "ଚାଷୀ ସାଇନ୍ ଇନ୍ କିମ୍ବା ପଞ୍ଜୀକରଣ",
-    farmerAccountSub: "KrishiSetu (FasalPool) ଖୋଲିବା ପାଇଁ ସାଇନ୍ ଇନ୍ କରନ୍ତୁ କିମ୍ବା ଚାଷୀ ଖାତା ପଞ୍ଜୀକୃତ କରନ୍ତୁ।",
-    fullNameLabel: "ଚାଷୀଙ୍କ ସମ୍ପୂର୍ଣ୍ଣ ନାମ",
-    mobileLabel: "୧୦-ଅଙ୍କ ମୋବାଇଲ୍ ନମ୍ବର",
-    passwordLabel: "ପାସୱାର୍ଡ (ସର୍ବନିମ୍ନ ୮ ଅକ୍ଷର)",
-    createFarmerBtn: "ପଞ୍ଜୀକରଣ କରି ଆପ୍ ଖୋଲନ୍ତୁ",
-    loginFarmerBtn: "ସାଇନ୍ ଇନ୍ କରି ଆପ୍ ଖୋଲନ୍ତୁ",
+    skyClear: "ସଫା ଆକାଶ",
+    skyCloudy: "ଆଂଶିକ ମେଘୁଆ",
+    skyRain: "ବର୍ଷା ସମ୍ଭାବନା",
+    spraySafe: "ସ୍ପ୍ରେ ପାଇଁ ସୁରକ୍ଷିତ",
+    sprayCaution: "ସ୍ପ୍ରେ ବନ୍ଦ ରଖନ୍ତୁ",
+    humidityLabel: "ଆର୍ଦ୍ରତା",
+    windLabel: "ପବନ",
+    feelsLikeLabel: "ଅନୁଭୂତ",
+    gpsLive: "ସଠିକ୍ GPS",
+    voiceIdle: "AI ଭଏସ୍ ସହାୟକ",
+    voiceActive: "AI ସହାୟକ ଖୋଲା ଅଛି",
+    aiPanelTitle: "କୃଷିସେତୁ AI କୃଷି ସାଥୀ",
+    aiPanelPlaceholder: "ମୋ ସହିତ କଥା ହୁଅନ୍ତୁ — ଦର, ପୁଲିଂ କିମ୍ବା ପାଣିପାଗ ପଚାରନ୍ତୁ...",
+    aiMicStart: "କୁହନ୍ତୁ",
+    aiMicListening: "ଶୁଣୁଛି...",
+    aiSendBtn: "ପଠାନ୍ତୁ",
+    aiListenBtn: "ଶୁଣନ୍ତୁ",
+    aiStopBtn: "ବନ୍ଦ କରନ୍ତୁ",
+    aiAutoSpeakOff: "କେବଳ ଲେଖା (ନିରବ)",
+    aiAutoSpeakOn: "ଅଟୋ-ସ୍ପିକ୍ ଚାଲୁ",
+    aiPrompt1: "ଆଜିର ମଣ୍ଡି ଦର କ'ଣ?",
+    aiPrompt2: "50 କ୍ୱିଣ୍ଟାଲ ପୁଲିଂରେ ମୋର କି ଲାଭ ହେବ?",
+    aiPrompt3: "ଆଜି ଫସଲରେ ସ୍ପ୍ରେ କରିପାରିବି କି?",
+    aiWelcome:
+      "ନମସ୍କାର! ମୁଁ ଆପଣଙ୍କ କୃଷି ସାଥୀ ପରି କଥା ହେବାକୁ ଏଠାରେ ଅଛି। ଫସଲ ଦର, 50 Qtl ପୁଲିଂ କିମ୍ବା ସ୍ପ୍ରେ ପାଣିପାଗ ବିଷୟରେ ପଚାରନ୍ତୁ—ଆପଣ ଚାହିଁଲେ 'ଶୁଣନ୍ତୁ' ଦବାଇଲେ ହିଁ ମୁଁ କହିବି।",
     tabPooling: "FPO କ୍ଲଷ୍ଟର ପୁଲିଂ ଏବଂ NRP",
-    tabProduce: "ଫଳ, ପରିବା, ଫସଲ ଏବଂ ଓଜନ ସନ୍ଧାନ",
-    tabScan: "ଉଦ୍ଭିଦ ରୋଗ ଏବଂ ଗ୍ରେଡିଂ ସ୍କାନ",
-    netRealization: "ନିଟ୍ ଆୟ",
-    savedLabel: "ସଞ୍ଚୟ",
-    hubLabel: "ହବ୍",
-    lotLabel: "କ୍ୱିଣ୍ଟାଲ ଲଟ୍",
+    tabSearch: "ଫଳ, ପନିପରିବା, ଫସଲ ଏବଂ ଓଜନ ସନ୍ଧାନ",
+    tabDisease: "ଉଦ୍ଭିଦ ରୋଗ ଏବଂ ଗୁଣବତ୍ତା ସ୍କାନ୍",
+    badgeComm: "0% ମଣ୍ଡି କମିଶନ",
+    badgeCommSub: "6% APMC କାଟ ବଦଳରେ",
+    badgeTruck: "50 କ୍ୱିଣ୍ଟାଲ ଫୁଲ୍-ଟ୍ରକ୍ ସ୍ତର",
+    badgePayout: "T+1 ସିଧାସଳଖ ପେମେଣ୍ଟ",
+    badgePayoutSub: "ଯାଞ୍ଚ ହୋଇଥିବା ଫାର୍ମଗେଟ୍ ଲଟ୍",
+    netRealization: "ନିଟ୍ ପ୍ରାପ୍ତି",
     activeProduce: "ସକ୍ରିୟ ଫସଲ",
+    selectProduceHint: "ପନିପରିବା, ଫଳ କିମ୍ବା ଫସଲ ବାଛନ୍ତୁ",
+    activeProduceSearchPh: "ପନିପରିବା, ଫଳ, ଫସଲ ଖୋଜନ୍ତୁ...",
+    noProduceMatch: "କୌଣସି ଫସଲ ମିଳିଲା ନାହିଁ",
     clusterPool: "କ୍ଲଷ୍ଟର ପୁଲ୍",
-    aggregatedLabel: "କେଜି ସଂଗୃହିତ",
     volumeLabel: "ପରିମାଣ",
-    waterfallTitle: "ନିଟ୍ ରିଆଲାଇଜଡ୍ ପ୍ରାଇସ୍ (NRP) କାଟ୍ ବିବରଣୀ",
-    perQuintal: "ପ୍ରତି କ୍ୱିଣ୍ଟାଲ (୧୦୦ କେଜି)",
-    traditionalMandi: "ପାରମ୍ପରିକ APMC ମଣ୍ଡି",
-    highCuts: "ଅଧିକ କାଟ୍",
-    grossRate: "ମୋଟ ଦର",
-    soloFreight: "ଏକୁଟିଆ ପରିବହନ ଭଡ଼ା",
-    mandiCess2: "ମଣ୍ଡି ସେସ୍ (୨%)",
-    agentComm6: "ଏଜେଣ୍ଟ କମିଶନ (୬%)",
-    weighmentShrinkage: "ଓଜନ / ଶୁଖିବା କାଟ୍",
-    netInHand: "ହାତକୁ ନିଟ୍ ଟଙ୍କା",
-    pooledDirect: "କୃଷିସେତୁ ସିଧା ପୁଲ୍",
-    perQtlGain: "/କ୍ୱିଣ୍ଟାଲ",
-    institutionalOffer: "ପ୍ରତିଷ୍ଠାନିକ ଦର",
-    sharedFreight: "ସହଭାଗୀ କ୍ଲଷ୍ଟର ଭଡ଼ା",
-    mandiCess: "ମଣ୍ଡି ସେସ୍",
-    waivedZero: "₹୦ (ଛାଡ଼)",
-    middlemanComm: "ଦଲାଲ କମିଶନ",
-    directZero: "₹୦ (ସିଧା)",
-    crateGradingFee: "କ୍ରେଟ୍ ଏବଂ ଗ୍ରେଡିଂ ଶୁଳ୍କ (୧%)",
+    aggregatedLabel: "ଏକତ୍ରିତ",
+    lotLabel: "ଲଟ୍",
+    searchTitle: "ଫଳ, ପନିପରିବା, ଫସଲ ଏବଂ ଲଟ୍ ଓଜନ ଦର ଖୋଜନ୍ତୁ",
+    searchPlaceholder: "ଟମାଟୋ, କଦଳୀ, ଧାନ, ହଳଦୀ ଖୋଜନ୍ତୁ...",
+    lotWeightQtlPh: "ଲଟ୍ ଓଜନ (କ୍ୱିଣ୍ଟାଲ)",
+    estValueLabel: "ଆନୁମାନିକ ମୂଲ୍ୟ",
+    allCategories: "ସମସ୍ତ ବର୍ଗ",
+    vegetables: "ପନିପରିବା",
+    fruits: "ଫଳ",
+    crops: "ଶସ୍ୟ ଫସଲ",
+    weightLookupTitle: "ଓଜନ ହିସାବ",
+    estPooledPayout: "ଆନୁମାନିକ ପୁଲ୍ ପେମେଣ୍ଟ",
+    extraGainVsApmc: "APMC ତୁଳନାରେ ଅତିରିକ୍ତ ଲାଭ",
+    liveMandiSync: "ଲାଇଭ୍ ମଣ୍ଡି ସିଙ୍କ୍",
+    diseaseTitle: "ଉଦ୍ଭିଦ ରୋଗ ଏବଂ ଫସଲ ଗୁଣବତ୍ତା ସ୍କାନର୍",
+    diseaseDesc:
+      "ରୋଗ ଚିହ୍ନଟ, କାରଣ, ନିରାକରଣ ଏବଂ ଔଷଧ ଜାଣିବାକୁ ଫଟୋ ଏଠାରେ ଡ୍ରପ୍ କରନ୍ତୁ କିମ୍ବା କ୍ୟାମେରାରୁ ଫଟୋ ଉଠାନ୍ତୁ।",
+    cropOptionalPlaceholder: "ବୈକଳ୍ପିକ ଫସଲ ନାମ (ଯଥା: ଟମାଟୋ, ବାଇଗଣ, ଧାନ)",
+    dropPictureTitle: "ଫଟୋ ଏଠାରେ ଡ୍ରପ୍ କରନ୍ତୁ",
+    dropPictureSub: "କିମ୍ବା JPG, PNG, WEBP ଫଟୋ ବାଛିବାକୁ କ୍ଲିକ୍ କରନ୍ତୁ",
+    clickPhotoBtn: "ଫଟୋ ଉଠାନ୍ତୁ (କ୍ୟାମେରା)",
+    capturePhotoBtn: "ଫଟୋ କ୍ୟାପଚର କରନ୍ତୁ",
+    closeCameraBtn: "କ୍ୟାମେରା ବନ୍ଦ କରନ୍ତୁ",
+    cameraErrorText:
+      "ଏହି ଡିଭାଇସ୍ କିମ୍ବା ବ୍ରାଉଜରରେ କ୍ୟାମେରା ଉପଲବ୍ଧ ନାହିଁ। ଉପରେ ଫଟୋ ଡ୍ରପ୍ କରନ୍ତୁ।",
+    runScanBtn: "ରୋଗ ଏବଂ ଗ୍ରେଡ୍ ସ୍କାନ୍ କରନ୍ତୁ",
+    scanningBtn: "ଫଟୋ ବିଶ୍ଳେଷଣ ହେଉଛି...",
+    noImageText: "ଏପର୍ଯ୍ୟନ୍ତ କୌଣସି ଫସଲ ଫଟୋ ଡ୍ରପ୍ ହୋଇନାହିଁ",
+    pictureOfLabel: "ଫଟୋରେ କ'ଣ ଅଛି",
+    diseaseLabel: "ଚିହ୍ନଟ ରୋଗ",
+    severityLabel: "ତୀବ୍ରତା",
+    causesLabel: "ଏହା କିପରି ହୁଏ ଏବଂ ବ୍ୟାପେ",
+    preventLabel: "କିପରି ରୋକିବେ ଏବଂ ବ୍ୟାପିବାକୁ ଦେବେ ନାହିଁ",
+    medicinesLabel: "ଔଷଧ ଏବଂ ଫଙ୍ଗିସାଇଡ୍",
+    notPlantFallback:
+      "ଏହି ଫଟୋ କୌଣସି ଗଛ, ପତ୍ର କିମ୍ବା ଫସଲର ଲାଗୁନାହିଁ। ଦୟାକରି ଏକ ସ୍ପଷ୍ଟ ଫସଲ ଫଟୋ ଅପଲୋଡ୍ କରନ୍ତୁ।",
+    scanBackendError:
+      "/detect-disease ବ୍ୟାକଏଣ୍ଡ API ସହିତ ସଂଯୋଗ ହୋଇପାରିଲା ନାହିଁ। ପୋର୍ଟ 8000 ରେ uvicorn ଚାଲୁ ଅଛି କି ନାହିଁ ଯାଞ୍ଚ କରନ୍ତୁ।",
+    waterfallTitle: "ନିଟ୍ ପ୍ରାପ୍ତ ମୂଲ୍ୟ (NRP) କାଟ ବିବରଣୀ",
+    perQuintal: "ପ୍ରତି କ୍ୱିଣ୍ଟାଲ (100 କି.ଗ୍ରା.)",
+    tradApmc: "ପାରମ୍ପରିକ APMC ମଣ୍ଡି",
+    highCuts: "ଅଧିକ କାଟ",
+    grossRate: "ମୋଟ ବଜାର ଦର",
+    soloFreight: "ଏକକ ପରିବହନ ଭଡ଼ା",
+    mandiCess: "ମଣ୍ଡି ସେସ୍ (2%)",
+    agentComm: "ଦଲାଲ କମିଶନ (6%)",
+    shrinkage: "ଓଜନ / କ୍ଷୟ କ୍ଷତି",
+    netInHand: "ହାତକୁ ମିଳୁଥିବା ନିଟ୍ ଟଙ୍କା",
+    pooledDirect: "କୃଷିସେତୁ ସିଧାସଳଖ ପୁଲ୍",
+    instOffer: "ସଂସ୍ଥାଗତ ଅଫର୍ ଦର",
+    sharedFreight: "ମିଳିତ କ୍ଲଷ୍ଟର ଭଡ଼ା",
+    mandiCessZero: "ମଣ୍ଡି ସେସ୍",
+    waived: "₹0 (ଛାଡ଼)",
+    middlemanZero: "ମଧ୍ୟସ୍ଥି କମିଶନ",
+    directZero: "₹0 (ସିଧାସଳଖ)",
+    crateFee: "କ୍ରେଟ୍ ଏବଂ ଗ୍ରେଡିଂ ଶୁଳ୍କ (1%)",
     trueNetNrp: "ପ୍ରକୃତ ନିଟ୍ NRP",
-    joinPoolTitle: "FPO କ୍ଲଷ୍ଟର ପୁଲ୍‌ରେ ଯୋଗ ଦିଅନ୍ତୁ",
-    farmerNamePlaceholder: "ଚାଷୀଙ୍କ ନାମ (ଉଦା. ପ୍ରକାଶ ବେହେରା)",
-    villagePlaceholder: "ଗାଁ / ବ୍ଲକ୍",
-    qtyPlaceholder: "ପରିମାଣ କ୍ୱିଣ୍ଟାଲରେ (ଉଦା. ୪.୨)",
-    phonePlaceholder: "ଫୋନ୍ (ଇଚ୍ଛାଧୀନ)",
-    poolLotsBtn: "ଲଟ୍ ପୁଲ୍ କରନ୍ତୁ ଏବଂ ଅନଲକ୍ କରନ୍ତୁ",
-    matchedBuyerTag: "ସର୍ବୋତ୍ତମ ପ୍ରତିଷ୍ଠାନିକ କ୍ରେତା",
-    directBuyerPrefix: "ସିଧା ପ୍ରତିଷ୍ଠାନିକ କ୍ରେତା",
-    kmAway: "କିମି ଦୂରରେ",
-    farmgatePickup: "କ୍ଷେତରୁ ପିକ୍‌ଅପ୍",
-    noMandiCess: "ମଣ୍ଡି ସେସ୍ ନାହିଁ",
-    clusterFarmersTitle: "ଏହି ପୁଲ୍‌ରେ ଥିବା କ୍ଲଷ୍ଟର ଚାଷୀ",
-    produceSearchTitle: "ଫଳ, ପରିବା, ଫସଲ ଏବଂ ଓଜନ ସନ୍ଧାନ",
-    produceSearchSub: "ଓଡ଼ିଶାର ଫସଲଗୁଡ଼ିକର ମଣ୍ଡି ଦର, ଗ୍ରେଡ୍ ଏବଂ ଆନୁମାନିକ ସଂଖ୍ୟା ତୁଳନା କରନ୍ତୁ",
-    allFilter: "ସବୁ",
-    searchPlaceholder: "ପିଆଜ, କଦଳୀ, ଆମ୍ବ, ଧାନ, ହଳଦୀ ଖୋଜନ୍ତୁ...",
-    lotWeightLabel: "ଲଟ୍ ଓଜନ (କ୍ୱିଣ୍ଟାଲ):",
-    estValueLabel: "ଆନୁମାନିକ ମୂଲ୍ୟ:",
-    estCountLabel: "ଆନୁମାନିକ ସଂଖ୍ୟା",
-    bulkGrain: "ବଲ୍କ ଶସ୍ୟ",
-    scanTitle: "ଉଦ୍ଭିଦ ରୋଗ ଏବଂ ଫସଲ ଗ୍ରେଡିଂ ସ୍କାନ",
-    scanSub: "AI ଗ୍ରେଡିଂ ଏବଂ ରୋଗ ଯାଞ୍ଚ ପାଇଁ ପତ୍ର, ଫଳ କିମ୍ବା ପରିବା ଫଟୋ ଅପଲୋଡ୍ କରନ୍ତୁ",
-    uploadPrompt: "ଫସଲ କିମ୍ବା ପତ୍ର ଫଟୋ ଅପଲୋଡ୍ କରିବାକୁ କ୍ଲିକ୍ କରନ୍ତୁ",
-    analyzingLabel: "ପତ୍ର ଏବଂ ଫସଲର ଲକ୍ଷଣ ଯାଞ୍ଚ ହେଉଛି...",
-    symptomsHeading: "ଲକ୍ଷଣ (Symptoms)",
-    causesHeading: "ସମ୍ଭାବ୍ୟ କାରଣ (Causes)",
-    preventionHeading: "ପ୍ରତିରୋଧ (Prevention)",
-    treatmentHeading: "ଚିକିତ୍ସା ଏବଂ ପଦକ୍ଷେପ (Treatment)",
+    joinPoolTitle: "FPO କ୍ଲଷ୍ଟର ପୁଲରେ ଯୋଗ ଦିଅନ୍ତୁ",
+    farmerNamePh: "ଚାଷୀଙ୍କ ନାମ (ଯଥା: ଦେବାଶିଷ ଜେନା)",
+    villagePh: "ଗ୍ରାମ / ବ୍ଲକ୍",
+    weightPh: "ଓଜନ କି.ଗ୍ରା.ରେ (ଯଥା: 450)",
+    distPh: "ଦୂରତା କି.ମି. (ଯଥା: 4.2)",
+    phonePh: "ଫୋନ୍ ନମ୍ବର (ବୈକଳ୍ପିକ)",
+    poolBtn: "ଲଟ୍ ଯୋଡ଼ନ୍ତୁ ଏବଂ ଅନଲକ୍ କରନ୍ତୁ",
+    bestBuyer: "ସର୍ବୋତ୍ତମ ସଂସ୍ଥାଗତ କ୍ରେତା",
+    liveSyncTag: "ଲାଇଭ୍ API ସିଙ୍କ୍",
+    directBuyerSub: "ସିଧାସଳଖ ସଂସ୍ଥାଗତ କ୍ରେତା",
+    kmAway: "କି.ମି. ଦୂରରେ",
+    farmgateTag: "ଫାର୍ମଗେଟ୍ ପିକଅପ୍",
+    noCessTag: "ମଣ୍ଡି ସେସ୍ ନାହିଁ",
+    clusterFarmers: "ଏହି ପୁଲରେ ଥିବା କ୍ଲଷ୍ଟର ଚାଷୀ",
+    gainLabel: "ଲାଭ",
+    simTitle: "ଭଡ଼ା ଏବଂ ଡିଜେଲ ସମ୍ବେଦନଶୀଳତା ସିମୁଲେଟର",
+    mandiRoute: "35 କି.ମି. ମଣ୍ଡି ରାସ୍ତା",
+    harvestLotSize: "ଅମଳ ଲଟ୍ ପରିମାଣ",
+    quintals: "କ୍ୱିଣ୍ଟାଲ",
+    baseFreightRate: "ମୂଳ ପରିବହନ ଭଡ଼ା ଦର",
+    roadFactorLabel: "ଇନ୍ଧନ ଏବଂ ଓଡ଼ିଶା ରାସ୍ତା ସୂଚକାଙ୍କ",
+    soloFreightCap: "ଏକକ ଭଡ଼ା",
+    pooledFreightCap: "ପୁଲ୍ ଭଡ଼ା",
+    bulkSavingsCap: "ମୋଟ ସଞ୍ଚୟ",
+    dispatchTitle: "ଗ୍ରେଡ୍ ଅନୁଯାୟୀ ପଠାଇବା ଯୋଜନା",
   },
   hi: {
+    brandTitle: "कृषिसेतु",
+    brandSub: "फसलपूल",
     districtPrefix: "जिला",
-    signInBtn: "साइन इन",
-    signUpBtn: "किसान पंजीकरण",
-    signOutBtn: "साइन आउट",
-    showPasswordBtn: "देखें",
-    hidePasswordBtn: "छिपाएं",
-    forgotPasswordLink: "पासवर्ड भूल गए?",
-    resetPasswordTitle: "किसान पासवर्ड रीसेट करें",
-    resetPasswordSub: "OTP सत्यापित करने और नया पासवर्ड सेट करने के लिए अपना पंजीकृत 10-अंकीय मोबाइल नंबर दर्ज करें।",
-    sendOtpBtn: "6-अंकीय OTP भेजें",
-    otpPlaceholder: "6-अंकीय OTP दर्ज करें",
-    newPasswordPlaceholder: "नया पासवर्ड (न्यूनतम 8 अक्षर)",
-    confirmNewPasswordPlaceholder: "नए पासवर्ड की पुष्टि करें",
-    resetPasswordBtn: "पासवर्ड रीसेट करें",
-    backToSignIn: "साइन इन पर वापस जाएं",
-    farmerAccountTitle: "किसान साइन इन या पंजीकरण",
-    farmerAccountSub: "KrishiSetu (FasalPool) खोलने के लिए साइन इन करें या किसान खाता पंजीकृत करें।",
-    fullNameLabel: "किसान का पूरा नाम",
-    mobileLabel: "10-अंकीय मोबाइल नंबर",
-    passwordLabel: "पासवर्ड (न्यूनतम 8 अक्षर)",
-    createFarmerBtn: "पंजीकरण करें और ऐप खोलें",
-    loginFarmerBtn: "साइन इन करें और ऐप खोलें",
+    skyClear: "साफ आसमान",
+    skyCloudy: "आंशिक बादल",
+    skyRain: "बारिश / बौछार",
+    spraySafe: "छिड़काव सुरक्षित",
+    sprayCaution: "छिड़काव रोकें",
+    humidityLabel: "नमी",
+    windLabel: "हवा",
+    feelsLikeLabel: "महसूस",
+    gpsLive: "सटीक GPS",
+    voiceIdle: "AI वॉइस असिस्टेंट",
+    voiceActive: "AI असिस्टेंट खुला है",
+    aiPanelTitle: "कृषिसेतु AI किसान साथी",
+    aiPanelPlaceholder: "मुझसे बात करें — फसल भाव, पूलिंग या मौसम पूछें...",
+    aiMicStart: "बोलें",
+    aiMicListening: "सुन रहा है...",
+    aiSendBtn: "भेजें",
+    aiListenBtn: "सुनें",
+    aiStopBtn: "रोकें",
+    aiAutoSpeakOff: "केवल टेक्स्ट (शांत)",
+    aiAutoSpeakOn: "ऑटो-स्पीक चालू",
+    aiPrompt1: "आज मंडी में क्या भाव चल रहा है?",
+    aiPrompt2: "50 क्विंटल पूलिंग से मुझे क्या फायदा होगा?",
+    aiPrompt3: "क्या आज फसल में छिड़काव कर सकते हैं?",
+    aiWelcome:
+      "नमस्कार! मैं आपके अपने किसान साथी की तरह बात करने के लिए यहां हूं। मुझसे फसल के भाव, 50 Qtl पूलिंग या छिड़काव के मौसम के बारे में पूछें—जब आप 'सुनें' दबाएंगे तभी मैं बोलकर सुनाऊंगा।",
     tabPooling: "FPO क्लस्टर पूलिंग और NRP",
-    tabProduce: "फल, सब्जी, फसल और वजन खोज",
-    tabScan: "पौधा रोग और ग्रेडिंग स्कैन",
+    tabSearch: "फल, सब्जी, फसल और वजन खोज",
+    tabDisease: "पौध रोग और गुणवत्ता स्कैन",
+    badgeComm: "0% मंडी कमीशन",
+    badgeCommSub: "6% APMC कटौती के मुकाबले",
+    badgeTruck: "50 क्विंटल फुल-ट्रक टियर",
+    badgePayout: "T+1 सीधा भुगतान",
+    badgePayoutSub: "सत्यापित फार्मगेट लॉट",
     netRealization: "शुद्ध प्राप्ति",
-    savedLabel: "बचत",
-    hubLabel: "हब",
-    lotLabel: "क्विंटल लॉट",
-    activeProduce: "सक्रिय फसल",
+    activeProduce: "सक्रिय उपज",
+    selectProduceHint: "सब्जी, फल या फसल चुनें",
+    activeProduceSearchPh: "सब्जी, फल, फसल खोजें...",
+    noProduceMatch: "कोई उपज नहीं मिली",
     clusterPool: "क्लस्टर पूल",
-    aggregatedLabel: "किलो एकत्रित",
     volumeLabel: "मात्रा",
-    waterfallTitle: "नेट रियलाइज़्ड प्राइस (NRP) कटौती विवरण",
+    aggregatedLabel: "एकत्रित",
+    lotLabel: "लॉट",
+    searchTitle: "फल, सब्जियां, फसलें और लॉट वजन दरें खोजें",
+    searchPlaceholder: "टमाटर, केला, धान, हल्दी खोजें...",
+    lotWeightQtlPh: "लॉट वजन (क्विंटल)",
+    estValueLabel: "अनुमानित मूल्य",
+    allCategories: "सभी श्रेणियां",
+    vegetables: "सब्जियां",
+    fruits: "फल",
+    crops: "खेत की फसलें",
+    weightLookupTitle: "वजन के अनुसार मूल्य",
+    estPooledPayout: "अनुमानित पूल भुगतान",
+    extraGainVsApmc: "APMC की तुलना में अतिरिक्त लाभ",
+    liveMandiSync: "लाइव मंडी सिंक",
+    diseaseTitle: "पौध रोग और फसल गुणवत्ता स्कैनर",
+    diseaseDesc:
+      "रोग पहचान, कारण, बचाव और दवाइयों के लिए फोटो यहां ड्रॉप करें या सीधे कैमरे से फोटो खींचें।",
+    cropOptionalPlaceholder: "वैकल्पिक फसल नाम (जैसे: टमाटर, बैंगन, धान)",
+    dropPictureTitle: "तस्वीर यहां ड्रॉप करें",
+    dropPictureSub: "या JPG, PNG, WEBP पत्ती/फसल फोटो चुनने के लिए क्लिक करें",
+    clickPhotoBtn: "फोटो खींचें (कैमरा)",
+    capturePhotoBtn: "तस्वीर लें",
+    closeCameraBtn: "कैमरा बंद करें",
+    cameraErrorText:
+      "इस डिवाइस या ब्राउज़र में कैमरा उपलब्ध नहीं है। ऊपर फोटो ड्रॉप करें।",
+    runScanBtn: "रोग और ग्रेड स्कैन करें",
+    scanningBtn: "तस्वीर की जांच हो रही है...",
+    noImageText: "अभी तक कोई पत्ती या फसल की तस्वीर नहीं डाली गई है",
+    pictureOfLabel: "तस्वीर में क्या है",
+    diseaseLabel: "पहचाना गया रोग",
+    severityLabel: "गंभीरता",
+    causesLabel: "यह कैसे होता है और फैलता है",
+    preventLabel: "बचाव और फैलाव रोकने के उपाय",
+    medicinesLabel: "दवाइयां और फफूंदनाशक",
+    notPlantFallback:
+      "यह फोटो किसी पौधे, पत्ती या फसल का नहीं लगता। कृपया एक साफ फसल की फोटो अपलोड करें।",
+    scanBackendError:
+      "/detect-disease बैकएंड API से संपर्क नहीं हो सका। सुनिश्चित करें कि पोर्ट 8000 पर uvicorn चल रहा है।",
+    waterfallTitle: "शुद्ध प्राप्त मूल्य (NRP) कटौती विवरण",
     perQuintal: "प्रति क्विंटल (100 किग्रा)",
-    traditionalMandi: "पारंपरिक APMC मंडी",
+    tradApmc: "पारंपरिक APMC मंडी",
     highCuts: "अधिक कटौती",
-    grossRate: "कुल दर",
-    soloFreight: "अकेला मालभाड़ा",
-    mandiCess2: "मंडी सेस (2%)",
-    agentComm6: "एजेंट कमीशन (6%)",
-    weighmentShrinkage: "तौल / वजन घटाव",
+    grossRate: "कुल बाजार भाव",
+    soloFreight: "अकेला ढुलाई भाड़ा",
+    mandiCess: "मंडी सेस (2%)",
+    agentComm: "आढ़ती कमीशन (6%)",
+    shrinkage: "तौल / सूखने की कटौती",
     netInHand: "हाथ में शुद्ध राशि",
-    pooledDirect: "कृषिसेतु सीधा पूल",
-    perQtlGain: "/क्विंटल",
-    institutionalOffer: "संस्थागत भाव",
+    pooledDirect: "कृषिसेतु सीधा क्लस्टर पूल",
+    instOffer: "संस्थागत खरीद दर",
     sharedFreight: "साझा क्लस्टर भाड़ा",
-    mandiCess: "मंडी सेस",
-    waivedZero: "₹0 (माफ)",
-    middlemanComm: "बिचौलिया कमीशन",
+    mandiCessZero: "मंडी सेस",
+    waived: "₹0 (माफ)",
+    middlemanZero: "बिचौलिया कमीशन",
     directZero: "₹0 (सीधा)",
-    crateGradingFee: "क्रेट और ग्रेडिंग शुल्क (1%)",
+    crateFee: "क्रेट और ग्रेडिंग शुल्क (1%)",
     trueNetNrp: "वास्तविक शुद्ध NRP",
     joinPoolTitle: "FPO क्लस्टर पूल से जुड़ें",
-    farmerNamePlaceholder: "किसान का नाम (जैसे प्रकाश बेहरा)",
-    villagePlaceholder: "गांव / ब्लॉक",
-    qtyPlaceholder: "मात्रा क्विंटल में (जैसे 4.2)",
-    phonePlaceholder: "फ़ोन (वैकल्पिक)",
-    poolLotsBtn: "लॉट पूल करें और अनलॉक करें",
-    matchedBuyerTag: "सर्वश्रेष्ठ संस्थागत खरीदार",
-    directBuyerPrefix: "सीधा संस्थागत खरीदार",
+    farmerNamePh: "किसान का नाम (जैसे: देबाशीष जेना)",
+    villagePh: "गांव / ब्लॉक",
+    weightPh: "वजन किग्रा में (जैसे: 450)",
+    distPh: "दूरी किमी (जैसे: 4.2)",
+    phonePh: "फोन नंबर (वैकल्पिक)",
+    poolBtn: "लॉट जोड़ें और अनलॉक करें",
+    bestBuyer: "सर्वश्रेष्ठ संस्थागत खरीदार",
+    liveSyncTag: "लाइव API सिंक",
+    directBuyerSub: "सीधा संस्थागत खरीदार",
     kmAway: "किमी दूर",
-    farmgatePickup: "खेत से पिकअप",
-    noMandiCess: "मंडी सेस नहीं",
-    clusterFarmersTitle: "इस पूल के क्लस्टर किसान",
-    produceSearchTitle: "फल, सब्जी, फसल और वजन खोज",
-    produceSearchSub: "ओडिशा की फसलों के मंडी भाव, ग्रेड और अनुमानित संख्या देखें",
-    allFilter: "सभी",
-    searchPlaceholder: "प्याज, केला, आम, धान, हल्दी खोजें...",
-    lotWeightLabel: "लॉट वजन (क्विंटल):",
-    estValueLabel: "अनुमानित मूल्य:",
-    estCountLabel: "अनुमानित संख्या",
-    bulkGrain: "थोक अनाज",
-    scanTitle: "पौधा रोग और फसल ग्रेडिंग स्कैन",
-    scanSub: "AI ग्रेडिंग और रोग जांच के लिए पत्ती, फल या सब्जी की फोटो अपलोड करें",
-    uploadPrompt: "फसल या पत्ती की फोटो अपलोड करने के लिए क्लिक करें",
-    analyzingLabel: "पत्ती और फसल के लक्षणों की जांच हो रही है...",
-    symptomsHeading: "लक्षण (Symptoms)",
-    causesHeading: "संभावित कारण (Causes)",
-    preventionHeading: "रोकथाम (Prevention)",
-    treatmentHeading: "उपचार और उपाय (Treatment)",
+    farmgateTag: "फार्मगेट पिकअप",
+    noCessTag: "कोई मंडी सेस नहीं",
+    clusterFarmers: "इस पूल में शामिल क्लस्टर किसान",
+    gainLabel: "लाभ",
+    simTitle: "भाड़ा और डीजल संवेदनशीलता सिम्युलेटर",
+    mandiRoute: "35 किमी मंडी मार्ग",
+    harvestLotSize: "फसल लॉट का आकार",
+    quintals: "क्विंटल",
+    baseFreightRate: "आधार ढुलाई दर",
+    roadFactorLabel: "ईंधन और ओडिशा सड़क कारक",
+    soloFreightCap: "अकेला भाड़ा",
+    pooledFreightCap: "पूल भाड़ा",
+    bulkSavingsCap: "कुल बचत",
+    dispatchTitle: "ग्रेड-वार डिस्पैच योजना",
   },
-};
+} as const;
 
-const PRODUCE_CATALOG: ProduceItem[] = [
-  {
-    id: "tomato-hybrid",
-    category: "Vegetables",
-    name: { en: "Tomato Hybrid", or: "ହାଇବ୍ରିଡ୍ ଟମାଟୋ", hi: "हाइब्रिड टमाटर" },
-    ratePerQtl: 820,
-    grade: "Grade A",
-    trendTag: { en: "+8% Active", or: "+୮% ସକ୍ରିୟ", hi: "+8% सक्रिय" },
-    avgUnitWeightGrams: 95,
-    mandiFreightPerQtl: 125,
-    pooledFreightPerQtl: 55,
-    buyerName: {
-      en: "Reliance Fresh / FPO Hub (Bhubaneswar)",
-      or: "ରିଲାଏନ୍ସ ଫ୍ରେସ୍ / FPO ହବ୍ (ଭୁବନେଶ୍ୱର)",
-      hi: "रिलायंस फ्रेश / FPO हब (भुवनेश्वर)",
-    },
-    buyerDistanceKm: 12.4,
-  },
-  {
-    id: "red-onion",
-    category: "Vegetables",
-    name: { en: "Red Onion", or: "ନାଲି ପିଆଜ", hi: "लाल प्याज" },
-    ratePerQtl: 1380,
-    grade: "Grade B",
-    trendTag: { en: "+6% Stable", or: "+୬% ସ୍ଥିର", hi: "+6% स्थिर" },
-    avgUnitWeightGrams: 85,
-    mandiFreightPerQtl: 130,
-    pooledFreightPerQtl: 60,
-    buyerName: {
-      en: "Odisha State Civil Supplies Hub",
-      or: "ଓଡ଼ିଶା ରାଜ୍ୟ ଯୋଗାଣ ହବ୍",
-      hi: "ओडिशा राज्य नागरिक आपूर्ति हब",
-    },
-    buyerDistanceKm: 15.0,
-  },
-  {
-    id: "banana",
-    category: "Fruits",
-    name: { en: "Cavendish & Sabri Banana", or: "କ୍ୟାଭେଣ୍ଡିସ୍ ଓ ସବରୀ କଦଳୀ", hi: "कैवेंडिश और सबरी केला" },
-    ratePerQtl: 1450,
-    grade: "Grade A",
-    trendTag: { en: "+11% High", or: "+୧୧% ଉଚ୍ଚ", hi: "+11% उच्च" },
-    avgUnitWeightGrams: 135,
-    mandiFreightPerQtl: 140,
-    pooledFreightPerQtl: 65,
-    buyerName: {
-      en: "Mother Dairy Safal Collection Center",
-      or: "ମଦର ଡାଏରୀ ସଫଳ ସଂଗ୍ରହ କେନ୍ଦ୍ର",
-      hi: "मदर डेयरी सफल संग्रह केंद्र",
-    },
-    buyerDistanceKm: 18.2,
-  },
-  {
-    id: "mango",
-    category: "Fruits",
-    name: { en: "Banganapalli & Amrapali Mango", or: "ବଙ୍ଗନପଲ୍ଲୀ ଓ ଆମ୍ରପାଳୀ ଆମ୍ବ", hi: "बंगनपल्ली और आम्रपाली आम" },
-    ratePerQtl: 2600,
-    grade: "Grade A",
-    trendTag: { en: "+18% Peak", or: "+୧୮% ଶୀର୍ଷ", hi: "+18% चरम" },
-    avgUnitWeightGrams: 280,
-    mandiFreightPerQtl: 160,
-    pooledFreightPerQtl: 75,
-    buyerName: {
-      en: "APEDA Export Packhouse (Khordha)",
-      or: "APEDA ରପ୍ତାନି ପ୍ୟାକ୍‌ହାଉସ୍ (ଖୋର୍ଦ୍ଧା)",
-      hi: "APEDA निर्यात पैकहाउस (खुर्दा)",
-    },
-    buyerDistanceKm: 21.5,
-  },
-  {
-    id: "papaya",
-    category: "Fruits",
-    name: { en: "Red Lady Papaya", or: "ରେଡ୍ ଲେଡି ଅମୃତଭଣ୍ଡା", hi: "रेड लेडी पपीता" },
-    ratePerQtl: 1180,
-    grade: "Grade A",
-    trendTag: { en: "+9% Steady", or: "+୯% ସ୍ଥିର", hi: "+9% स्थिर" },
-    avgUnitWeightGrams: 1150,
-    mandiFreightPerQtl: 135,
-    pooledFreightPerQtl: 60,
-    buyerName: {
-      en: "Reliance Fresh / FPO Hub (Bhubaneswar)",
-      or: "ରିଲାଏନ୍ସ ଫ୍ରେସ୍ / FPO ହବ୍ (ଭୁବନେଶ୍ୱର)",
-      hi: "रिलायंस फ्रेश / FPO हब (भुवनेश्वर)",
-    },
-    buyerDistanceKm: 12.4,
-  },
-  {
-    id: "paddy",
-    category: "Field Crops",
-    name: { en: "Swarna Paddy", or: "ସ୍ୱର୍ଣ୍ଣ ଧାନ", hi: "स्वर्णा धान" },
-    ratePerQtl: 2183,
-    grade: "Grade A",
-    trendTag: { en: "MSP Assured", or: "MSP ନିଶ୍ଚିତ", hi: "MSP सुनिश्चित" },
-    avgUnitWeightGrams: 0.025,
-    mandiFreightPerQtl: 110,
-    pooledFreightPerQtl: 45,
-    buyerName: {
-      en: "PACS / TDCCOL Procurement Mandi",
-      or: "PACS / TDCCOL ସଂଗ୍ରହ ମଣ୍ଡି",
-      hi: "PACS / TDCCOL खरीद मंडी",
-    },
-    buyerDistanceKm: 8.6,
-  },
-  {
-    id: "maize",
-    category: "Field Crops",
-    name: { en: "Yellow Maize", or: "ହଳଦିଆ ମକା", hi: "पीली मक्का" },
-    ratePerQtl: 1920,
-    grade: "Grade A",
-    trendTag: { en: "+10% Feed Demand", or: "+୧୦% ଚାହିଦା", hi: "+10% मांग" },
-    avgUnitWeightGrams: 0.32,
-    mandiFreightPerQtl: 115,
-    pooledFreightPerQtl: 50,
-    buyerName: {
-      en: "Odisha Poultry & Feed Mill Cluster",
-      or: "ଓଡ଼ିଶା ପୋଲ୍ଟ୍ରି ଓ ଫିଡ୍ ମିଲ୍ କ୍ଲଷ୍ଟର",
-      hi: "ओडिशा पोल्ट्री और फीड मिल क्लस्टर",
-    },
-    buyerDistanceKm: 19.0,
-  },
-  {
-    id: "turmeric",
-    category: "Field Crops",
-    name: { en: "Kandhamal Haldi (Turmeric)", or: "କନ୍ଧମାଳ ହଳଦୀ", hi: "कंधमाल हल्दी" },
-    ratePerQtl: 7800,
-    grade: "Grade A",
-    trendTag: { en: "+14% GI Demand", or: "+୧୪% GI ଚାହିଦା", hi: "+14% GI मांग" },
-    avgUnitWeightGrams: 42,
-    mandiFreightPerQtl: 180,
-    pooledFreightPerQtl: 80,
-    buyerName: {
-      en: "KASAM Organic Spice Hub",
-      or: "KASAM ଜୈବିକ ମସଲା ହବ୍",
-      hi: "KASAM जैविक मसाला हब",
-    },
-    buyerDistanceKm: 24.0,
-  },
-];
+export default function HomePage() {
+  const [lang, setLang] = useState<LangCode>("en");
+  const [activeTab, setActiveTab] = useState<ActiveTab>("pooling");
+  const [selectedDistrictId, setSelectedDistrictId] = useState<string>("khordha");
+  const [selectedProduceId, setSelectedProduceId] = useState<string>("");
+  const [activeProduceSearch, setActiveProduceSearch] = useState<string>("");
+  const [activeProduceDropdownOpen, setActiveProduceDropdownOpen] =
+    useState<boolean>(false);
+  const activeProduceBoxRef = useRef<HTMLDivElement | null>(null);
 
-async function analyzeUploadedCropImage(
-  file: File
-): Promise<{ key: ScanDiagnosisKey; confidence: string }> {
-  const nameLower = file.name.toLowerCase();
+  const [weather, setWeather] = useState<WeatherCondition>("clear");
+  const [liveWeather, setLiveWeather] = useState<LiveWeatherReport | null>(
+    null
+  );
+  const [useGpsLocation, setUseGpsLocation] = useState<boolean>(true);
+  const [period] = useState<TimePeriod>("morning");
 
-  return new Promise((resolve) => {
-    const img = new Image();
-    const url = URL.createObjectURL(file);
+  const [voiceActive, setVoiceActive] = useState(false);
+  const [aiListening, setAiListening] = useState(false);
+  const [aiAutoSpeak, setAiAutoSpeak] = useState(false);
+  const [speakingMsgId, setSpeakingMsgId] = useState<string | null>(null);
+  const [aiInput, setAiInput] = useState("");
+  const [aiLoading, setAiLoading] = useState(false);
+  const [aiMessages, setAiMessages] = useState<AiMessageItem[]>([]);
 
-    img.onload = () => {
+  const [searchQuery, setSearchQuery] = useState("");
+  const [categoryFilter, setCategoryFilter] = useState<
+    "All" | "Vegetable" | "Fruit" | "Crop"
+  >("All");
+  const [lotWeightInput, setLotWeightInput] = useState<string>("0.5");
+
+  const [farmerName, setFarmerName] = useState("");
+  const [villageBlock, setVillageBlock] = useState("");
+  const [lotKg, setLotKg] = useState("450");
+  const [distanceInput, setDistanceInput] = useState("4.2");
+  const [phoneInput, setPhoneInput] = useState("");
+  const [members, setMembers] = useState<PoolMember[]>(INITIAL_MEMBERS);
+
+  const [liveDealers, setLiveDealers] = useState<DealerRecord[]>([]);
+  const [dealersSyncedAt, setDealersSyncedAt] = useState<string | null>(null);
+
+  const [livePrices, setLivePrices] = useState<
+    Record<string, { ratePerQtl: number; market?: string; arrivalDate?: string }>
+  >({});
+  const [pricesSyncedAt, setPricesSyncedAt] = useState<string | null>(null);
+
+  const [simLotQtl, setSimLotQtl] = useState<number>(50);
+  const [baseFreightRate, setBaseFreightRate] = useState<number>(15);
+  const [roadFactor, setRoadFactor] = useState<number>(1.0);
+
+  const [scanCropName, setScanCropName] = useState<string>("");
+  const [uploadedFile, setUploadedFile] = useState<File | null>(null);
+  const [uploadedPreviewUrl, setUploadedPreviewUrl] = useState<string | null>(
+    null
+  );
+  const [uploadedFileName, setUploadedFileName] = useState<string>("");
+  const [isDraggingOver, setIsDraggingOver] = useState<boolean>(false);
+  const [scanResult, setScanResult] = useState<ScanResultCard | null>(null);
+  const [scanError, setScanError] = useState<string | null>(null);
+  const [scanning, setScanning] = useState(false);
+
+  const [cameraOpen, setCameraOpen] = useState(false);
+  const [cameraError, setCameraError] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+
+  const t = TRANSLATIONS[lang];
+
+  useEffect(() => {
+    let cancelled = false;
+
+    const fetchMarketPrices = async () => {
       try {
-        const canvas = document.createElement("canvas");
-        canvas.width = 120;
-        canvas.height = 120;
-        const ctx = canvas.getContext("2d");
-        if (!ctx) {
-          URL.revokeObjectURL(url);
-          resolve({ key: "leaf_spot", confidence: "92.0%" });
-          return;
+        const res = await fetch(
+          `${API_BASE}/market-prices?district=${encodeURIComponent(selectedDistrictId)}`
+        );
+        if (!res.ok) return;
+        const data = await res.json();
+        if (!cancelled && data?.prices) {
+          setLivePrices(data.prices);
+          setPricesSyncedAt(
+            data.updatedAt ||
+              new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+          );
         }
-        ctx.drawImage(img, 0, 0, 120, 120);
-        const { data } = ctx.getImageData(0, 0, 120, 120);
-        URL.revokeObjectURL(url);
-
-        let greenPixels = 0;
-        let brightTomatoRedPixels = 0;
-        let yellowChlorosisPixels = 0;
-        let brownNecroticPixels = 0;
-        const total = data.length / 4;
-
-        for (let i = 0; i < data.length; i += 4) {
-          const r = data[i];
-          const g = data[i + 1];
-          const b = data[i + 2];
-
-          if (r > 145 && r > g * 1.65 && r > b * 1.8 && g < 115) {
-            brightTomatoRedPixels++;
-          } else if (g > r * 1.03 && g > b * 1.12 && g > 45) {
-            greenPixels++;
-          } else if (r > 120 && g > 105 && b < 95 && r < g * 1.35) {
-            yellowChlorosisPixels++;
-          } else if (r > 45 && r < 165 && g > 30 && g < 130 && b < 80) {
-            brownNecroticPixels++;
-          }
-        }
-
-        const redRatio = brightTomatoRedPixels / total;
-        const greenRatio = greenPixels / total;
-        const yellowRatio = yellowChlorosisPixels / total;
-        const lesionRatio = brownNecroticPixels / total;
-
-        if (nameLower.includes("tomato") || redRatio > 0.14) {
-          const diseased =
-            nameLower.includes("spot") ||
-            nameLower.includes("rot") ||
-            nameLower.includes("blight") ||
-            lesionRatio > 0.05;
-
-          resolve({
-            key: diseased ? "tomato_lesion" : "tomato_healthy",
-            confidence: diseased ? "94.2%" : "96.8%",
-          });
-          return;
-        }
-
-        if (
-          nameLower.includes("leaf") ||
-          nameLower.includes("banana") ||
-          nameLower.includes("blight") ||
-          nameLower.includes("sigatoka") ||
-          greenRatio + yellowRatio + lesionRatio > 0.25
-        ) {
-          const diseased =
-            nameLower.includes("spot") ||
-            nameLower.includes("blight") ||
-            nameLower.includes("sigatoka") ||
-            lesionRatio + yellowRatio > 0.12;
-
-          resolve({
-            key: diseased ? "leaf_spot" : "leaf_healthy",
-            confidence: diseased ? "95.1%" : "96.4%",
-          });
-          return;
-        }
-
-        if (
-          nameLower.includes("mango") ||
-          nameLower.includes("papaya") ||
-          yellowRatio > 0.22
-        ) {
-          const diseased = lesionRatio > 0.08 || nameLower.includes("anthracnose");
-          resolve({
-            key: diseased ? "yellow_fruit_spot" : "yellow_fruit_healthy",
-            confidence: "93.6%",
-          });
-          return;
-        }
-
-        resolve({
-          key: lesionRatio > 0.12 ? "general_crop_spot" : "general_crop_healthy",
-          confidence: "91.8%",
-        });
       } catch {
-        URL.revokeObjectURL(url);
-        resolve({ key: "leaf_spot", confidence: "92.0%" });
+        // Keep fallback catalog rates if backend is offline
       }
     };
 
-    img.onerror = () => {
-      URL.revokeObjectURL(url);
-      resolve({ key: "general_crop_healthy", confidence: "90.0%" });
+    fetchMarketPrices();
+    const timer = window.setInterval(fetchMarketPrices, PRICES_POLL_MS);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
     };
+  }, [selectedDistrictId]);
 
-    img.src = url;
-  });
-}
-
-function buildDiseaseReportByKey(
-  key: ScanDiagnosisKey,
-  confidence: string,
-  lang: Lang
-): DiseaseReport {
-  if (key === "leaf_spot") {
-    if (lang === "or") {
-      return {
-        condition: "ପତ୍ର ଦାଗ / ସିଗାଟୋକା ଓ ଫଙ୍ଗାଲ୍ ଲିଫ୍ ବ୍ଲାଇଟ୍ (Leaf Spot / Sigatoka Blight)",
-        gradeStatus: "ଫସଲ ଉପଚାର ଆବଶ୍ୟକ (Foliage Alert)",
-        confidence,
-        isHealthy: false,
-        symptoms: [
-          "ପତ୍ରର ଶିରା ସମାନ୍ତରାଳରେ ଲମ୍ବା ହଳଦିଆ ଏବଂ ବାଦାମୀ ଦାଗ (yellow-halo necrotic streaks)",
-          "ଦାଗଗୁଡ଼ିକ ମିଶି ପତ୍ରର ଧାର ଶୁଖିଯିବା ଓ ପୋଡ଼ିଗଲା ଭଳି ଦେଖାଯିବା",
-          "ଆକ୍ରାନ୍ତ ପତ୍ର ଶୀଘ୍ର ହଳଦିଆ ପଡ଼ି ଝଡ଼ିଯିବା ଫଳରେ ଫଳ ବୃଦ୍ଧି କମିଯିବା",
-        ],
-        causes: [
-          "ଉଚ୍ଚ ଆର୍ଦ୍ରତା, ବର୍ଷା କିମ୍ବା ରାତିର କାକର ଯୋଗୁଁ ଫଙ୍ଗାଲ୍ ସ୍ପୋର୍ ବିସ୍ତାର",
-          "ଗଛ ମଧ୍ୟରେ ବାୟୁ ଚଳାଚଳ କମ୍ ଥିବା ଏବଂ ଘନ ରୋପଣ",
-          "ପୁରୁଣା ସଂକ୍ରମିତ ପତ୍ର ଜମିରେ ପଡ଼ି ରହିବା",
-        ],
-        prevention: [
-          "ଅତ୍ୟଧିକ ଆକ୍ରାନ୍ତ ତଳ ପତ୍ରଗୁଡ଼ିକୁ କାଟି ଜମି ବାହାରେ ନଷ୍ଟ କରନ୍ତୁ",
-          "ଜମିରେ ଜଳ ନିଷ୍କାସନ ବ୍ୟବସ୍ଥା ଠିକ୍ ରଖନ୍ତୁ ଏବଂ ଉପରୁ ପାଣି ସିଞ୍ଚନ କମାନ୍ତୁ",
-          "ସନ୍ତୁଳିତ ପୋଟାସ୍ ଓ ସୂକ୍ଷ୍ମ ସାର ପ୍ରୟୋଗ କରି ଗଛର ରୋଗ ପ୍ରତିରୋଧକ ଶକ୍ତି ବଢ଼ାନ୍ତୁ",
-        ],
-        treatment: [
-          "କୃଷି ବିଶେଷଜ୍ଞଙ୍କ ପରାମର୍ଶ ଅନୁଯାୟୀ ଅନୁମୋଦିତ ପ୍ରୋପିକୋନାଜୋଲ୍ କିମ୍ବା ମ୍ୟାଙ୍କୋଜେବ୍/କପର ଫଙ୍ଗିସାଇଡ୍ ସ୍ପ୍ରେ କରନ୍ତୁ",
-          "ପ୍ରତି ୧୦-୧୪ ଦିନ ବ୍ୟବଧାନରେ ଔଷଧ ବଦଳାଇ (rotate କରି) ପ୍ରୟୋଗ କରନ୍ତୁ",
-          "ଫଳ ଅମଳ ସମୟରେ କେବଳ ସୁସ୍ଥ ଓ ଦାଗମୁକ୍ତ ଫଳକୁ FPO ପୁଲ୍‌ରେ ସାମିଲ କରନ୍ତୁ",
-        ],
-      };
-    }
-    if (lang === "hi") {
-      return {
-        condition: "पत्ती धब्बा / सिगाटोका एवं फंगल लीफ ब्लाइट (Leaf Spot / Sigatoka Blight)",
-        gradeStatus: "फसल उपचार आवश्यक (Foliage Alert)",
-        confidence,
-        isHealthy: false,
-        symptoms: [
-          "पत्ती की नसों के समानांतर पीले घेरे वाले भूरे/कत्थई धब्बे (yellow-halo streaks)",
-          "धब्बों के आपस में मिलने से पत्ती के किनारों का झुलसना और सूखना",
-          "संक्रमित पत्तियों के समय से पहले पीले पड़ने से फल के आकार और वजन में कमी",
-        ],
-        causes: [
-          "अधिक नमी, बारिश या ओस के कारण फफूंद (फंगल) बीजाणुओं का तेजी से फैलाव",
-          "घनी रोपाई और पौधों के बीच हवा का कम प्रवाह",
-          "खेत में पुरानी संक्रमित पत्तियों और अवशेषों का बना रहना",
-        ],
-        prevention: [
-          "अत्यधिक संक्रमित निचली पत्तियों को काटकर खेत से बाहर नष्ट करें",
-          "खेत में जल निकासी सही रखें और ऊपर से सिंचाई से बचें",
-          "पौधों के बीच उचित दूरी और संतुलित पोटाश उर्वरक का उपयोग करें",
-        ],
-        treatment: [
-          "कृषि विशेषज्ञ की सलाह से अनुमोदित प्रोपिकोनाजोल या मैंकोजेब/कॉपर फफूंदनाशी का छिड़काव करें",
-          "प्रतिरोधकता से बचने के लिए 10-14 दिन के अंतराल पर दवा बदलकर छिड़कें",
-          "कटाई के समय केवल स्वस्थ और दाग-रहित उपज को FPO पूल में भेजें",
-        ],
-      };
-    }
-    return {
-      condition: "Foliage Leaf Spot / Sigatoka & Fungal Leaf Blight",
-      gradeStatus: "Field Treatment Required (Foliage Alert)",
-      confidence,
-      isHealthy: false,
-      symptoms: [
-        "Elongated brown/tan necrotic lesions surrounded by bright yellow halos along leaf veins",
-        "Lesions coalescing into scorched, drying patches along leaf margins",
-        "Premature leaf yellowing that reduces photosynthesis and bunch/fruit fill",
-      ],
-      causes: [
-        "Airborne and rain-splashed fungal spores thriving in warm, high-humidity weather",
-        "Dense canopy spacing restricting airflow and prolonging leaf wetness",
-        "Inoculum carryover from infected older leaves left on or around plants",
-      ],
-      prevention: [
-        "Prune and destroy heavily infected lower leaves away from the field",
-        "Improve field drainage and avoid overhead irrigation late in the day",
-        "Maintain proper plant spacing and balanced potassium nutrition",
-      ],
-      treatment: [
-        "Apply label-approved systemic/contact fungicide (such as propiconazole or mancozeb/copper) per local agronomist advice",
-        "Alternate fungicide modes of action every 10–14 days during humid spells",
-        "Inspect harvested fruit/bunches separately before FPO Hub pooling",
-      ],
-    };
-  }
-
-  if (key === "leaf_healthy") {
-    return {
-      condition:
-        lang === "or"
-          ? "ସୁସ୍ଥ ସବୁଜ ପତ୍ର (Healthy Foliage)"
-          : lang === "hi"
-          ? "स्वस्थ हरी पत्ती (Healthy Foliage)"
-          : "Healthy Green Foliage — No Active Leaf Blight Detected",
-      gradeStatus: lang === "or" ? "ସୁସ୍ଥ ଫସଲ" : lang === "hi" ? "स्वस्थ फसल" : "Healthy Crop Canopy",
-      confidence,
-      isHealthy: true,
-      symptoms: [
-        lang === "or"
-          ? "ପତ୍ରର ରଙ୍ଗ ସମାନ ସବୁଜ ଅଛି ଏବଂ କୌଣସି ହଳଦିଆ ବା କଳା ଦାଗ ନାହିଁ"
-          : lang === "hi"
-          ? "पत्ती का रंग एकसमान हरा है और कोई पीला या काला धब्बा नहीं दिख रहा"
-          : "Uniform chlorophyll green coloration with no necrotic spots or yellow halos",
-      ],
-      causes: [
-        lang === "or"
-          ? "ଉତ୍ତମ ପୋଷଣ ଏବଂ ସଠିକ୍ ଜଳ ପରିଚାଳନା"
-          : lang === "hi"
-          ? "संतुलित पोषण और उचित सिंचाई प्रबंधन"
-          : "Balanced nutrient uptake and healthy moisture management",
-      ],
-      prevention: [
-        lang === "or"
-          ? "ନିୟମିତ ପତ୍ର ଯାଞ୍ଚ ଜାରି ରଖନ୍ତୁ ଏବଂ ଡ୍ରିପ୍ ଜଳସେଚନ ବ୍ୟବହାର କରନ୍ତୁ"
-          : lang === "hi"
-          ? "नियमित निगरानी रखें और ड्रिप सिंचाई जारी रखें"
-          : "Continue routine weekly scouting and drip irrigation",
-      ],
-      treatment: [
-        lang === "or"
-          ? "କୌଣସି ରାସାୟନିକ ସ୍ପ୍ରେ ଆବଶ୍ୟକ ନାହିଁ; ଅମଳ ପରେ Grade A ପୁଲ୍ ପାଇଁ ପ୍ରସ୍ତୁତ"
-          : lang === "hi"
-          ? "किसी रासायनिक छिड़काव की आवश्यकता नहीं; कटाई के बाद Grade A पूल के लिए उपयुक्त"
-          : "No chemical treatment required; harvest lot is eligible for Grade A FPO pooling",
-      ],
-    };
-  }
-
-  if (key === "tomato_lesion") {
-    if (lang === "or") {
-      return {
-        condition: "ଟମାଟୋ ଫଳ ଦାଗ / ଆନ୍ଥ୍ରାକ୍ନୋଜ୍ ବା ବ୍ଲାଇଟ୍ ଲକ୍ଷଣ (Fruit Spot / Anthracnose)",
-        gradeStatus: "Grade B (ସର୍ଟିଂ ଆବଶ୍ୟକ)",
-        confidence,
-        isHealthy: false,
-        symptoms: [
-          "ପାଚିଲା ଟମାଟୋ ଚୋପାରେ ଗୋଲାକାର ବା ଦବିଯାଇଥିବା ବାଦାମୀ/କଳା ଦାଗ",
-          "ଦାଗ ଚାରିପାଖେ ନରମ ପଚା ଅଂଶ ବଢ଼ିବା",
-          "ତଳ ପତ୍ରରେ ମଧ୍ୟ ଛୋଟ କଳା ଦାଗ ଦେଖାଯାଇପାରେ",
-        ],
-        causes: [
-          "ଗରମ ଓ ଆର୍ଦ୍ର ପାଗରେ ଫଙ୍ଗସ୍ କିମ୍ବା ବ୍ୟାକ୍ଟେରିଆ ସଂକ୍ରମଣ",
-          "ମାଟି ଛାଟ କିମ୍ବା ଉପରୁ ପାଣି ସିଞ୍ଚନରୁ ବିସ୍ତାର",
-          "ପୁରୁଣା ଫସଲ ଅବଶେଷ ବା ସଂକ୍ରମିତ ମଞ୍ଜି",
-        ],
-        prevention: [
-          "ଡ୍ରିପ୍ ଜଳସେଚନ ଓ ମଲ୍ଚିଂ ବ୍ୟବହାର କରି ମାଟି ଛାଟ ରୋକନ୍ତୁ",
-          "ଆକ୍ରାନ୍ତ ଫଳ ଓ ତଳ ପତ୍ର ଅଲଗା କରି ନଷ୍ଟ କରନ୍ତୁ",
-          "ଫସଲ ଚକ୍ର (crop rotation) ଏବଂ ସଫା କ୍ରେଟ୍ ବ୍ୟବହାର କରନ୍ତୁ",
-        ],
-        treatment: [
-          "ଦାଗ ଥିବା ଟମାଟୋକୁ ସୁସ୍ଥ Grade A ଲଟ୍‌ରୁ ଅଲଗା କରନ୍ତୁ",
-          "ଅନୁମୋଦିତ କପର କିମ୍ବା ଫଙ୍ଗିସାଇଡ୍ ସ୍ପ୍ରେ ବିଶେଷଜ୍ଞଙ୍କ ପରାମର୍ଶ ଅନୁଯାୟୀ କରନ୍ତୁ",
-          "ପଚା ଫଳ ବାଦ୍ ଦେଇ କେବଳ ଦୃଢ଼ ଫଳ ହବ୍‌କୁ ପଠାନ୍ତୁ",
-        ],
-      };
-    }
-    if (lang === "hi") {
-      return {
-        condition: "टमाटर फल धब्बा / एंथ्रेक्नोज या ब्लाइट संकेत (Fruit Spot / Anthracnose)",
-        gradeStatus: "Grade B (छंटाई आवश्यक)",
-        confidence,
-        isHealthy: false,
-        symptoms: [
-          "पकते टमाटर की सतह पर गोल या धंसे हुए गहरे भूरे/काले धब्बे",
-          "धब्बों के आसपास ऊतक का नरम पड़ना और सड़न शुरू होना",
-          "निचली पत्तियों पर भी छोटे काले धब्बे दिखाई दे सकते हैं",
-        ],
-        causes: [
-          "गर्म और नम मौसम में फंगल या बैक्टीरियल संक्रमण",
-          "बारिश या ऊपर से सिंचाई के दौरान मिट्टी के छींटों से फैलाव",
-          "संक्रमित फसल अवशेष या दूषित बीज/पौध",
-        ],
-        prevention: [
-          "ड्रिप सिंचाई और मल्चिंग अपनाएं ताकि फल मिट्टी के संपर्क में न आएं",
-          "संक्रमित फलों और निचली पत्तियों को हटाकर नष्ट करें",
-          "फसल चक्र अपनाएं और साफ क्रेट का उपयोग करें",
-        ],
-        treatment: [
-          "धब्बेदार टमाटरों को स्वस्थ Grade A लॉट से अलग करें",
-          "कृषि सलाह के अनुसार अनुमोदित कॉपर या फफूंदनाशी का छिड़काव करें",
-          "FPO हब भेजने से पहले नरम या सड़े फलों को हटा दें",
-        ],
-      };
-    }
-    return {
-      condition: "Tomato Fruit Spot / Anthracnose or Bacterial Speck Lesion",
-      gradeStatus: "Grade B (Sorting Recommended)",
-      confidence,
-      isHealthy: false,
-      symptoms: [
-        "Circular, slightly sunken, or dark brown/black lesions on ripening tomato skin",
-        "Localized tissue softening around lesions during post-harvest handling",
-        "Possible accompanying dark leaf spots on lower canopy foliage",
-      ],
-      causes: [
-        "Fungal (Anthracnose/Early Blight) or bacterial infection in warm, humid conditions",
-        "Rain or overhead irrigation splashing spores from soil onto low-hanging fruit",
-        "Carryover from infected crop debris or unrotated beds",
-      ],
-      prevention: [
-        "Use drip irrigation and plastic/straw mulching to prevent soil splash",
-        "Stake plants for airflow and remove infected fruit/debris promptly",
-        "Rotate solanaceous crops and sanitize harvest crates",
-      ],
-      treatment: [
-        "Sort out spotted fruit from clean Grade A lots prior to FPO Hub dispatch",
-        "Apply label-recommended copper-based or registered fungicide per agronomist guidance",
-        "Discard soft or rotting fruit so adjacent crate produce stays intact",
-      ],
-    };
-  }
-
-  if (key === "yellow_fruit_spot") {
-    return {
-      condition:
-        lang === "or"
-          ? "ଫଳ ଆନ୍ଥ୍ରାକ୍ନୋଜ୍ / କଳା ଦାଗ (Post-Harvest / Fruit Anthracnose)"
-          : lang === "hi"
-          ? "फल एंथ्रेक्नोज / काला धब्बा (Fruit Anthracnose)"
-          : "Ripening Fruit Anthracnose / Surface Blemish",
-      gradeStatus: "Grade B (Sorting Recommended)",
-      confidence,
-      isHealthy: false,
-      symptoms: [
-        lang === "or"
-          ? "ପାଚିଲା ଫଳ ଚୋପାରେ କଳା ବା ବାଦାମୀ ଦାଗ"
-          : lang === "hi"
-          ? "पके फल के छिलके पर काले या भूरे धब्बे"
-          : "Dark brown-to-black sunken spots developing on ripening fruit peel",
-      ],
-      causes: [
-        lang === "or"
-          ? "ଆର୍ଦ୍ର ପରିବେଶରେ ଫଙ୍ଗାଲ୍ ସଂକ୍ରମଣ ଏବଂ ଅମଳ ସମୟରେ ଘଷା ହେବା"
-          : lang === "hi"
-          ? "नमी वाले वातावरण में फंगल संक्रमण और कटाई के दौरान रगड़"
-          : "Latent fungal infection activated during ripening and humid storage",
-      ],
-      prevention: [
-        lang === "or"
-          ? "କ୍ରେଟ୍‌ରେ ନରମ ପ୍ୟାଡିଂ ବ୍ୟବହାର କରନ୍ତୁ ଏବଂ ଥଣ୍ଡା ଶୁଖିଲା ସ୍ଥାନରେ ରଖନ୍ତୁ"
-          : lang === "hi"
-          ? "क्रेट में पैडिंग रखें और उपज को ठंडी व हवादार जगह पर संग्रहित करें"
-          : "Use cushioned harvest crates and keep produce ventilated and dry",
-      ],
-      treatment: [
-        lang === "or"
-          ? "ଦାଗ ଥିବା ଫଳ ଅଲଗା କରି ଶୀଘ୍ର ସ୍ଥାନୀୟ ବଜାରକୁ ପଠାନ୍ତୁ"
-          : lang === "hi"
-          ? "धब्बेदार फलों को अलग कर शीघ्र स्थानीय बिक्री के लिए भेजें"
-          : "Separate blemished fruit for immediate local sale; dispatch clean Grade A fruit to institutional hub",
-      ],
-    };
-  }
-
-  return {
-    condition:
-      lang === "or"
-        ? "ସୁସ୍ଥ Grade A ଫସଲ — FPO ହବ୍ ପଠାଇବା ପାଇଁ ପ୍ରସ୍ତୁତ"
-        : lang === "hi"
-        ? "स्वस्थ Grade A उपज — FPO हब भेजने के लिए तैयार"
-        : "Healthy Grade A Produce — Ready for FPO Hub Dispatch",
-    gradeStatus: "Grade A (Verified)",
-    confidence,
-    isHealthy: true,
-    symptoms: [
-      lang === "or"
-        ? "ଫସଲର ରଙ୍ଗ, ଆକାର ଏବଂ ଚୋପା ସଫା ଓ ଦାଗମୁକ୍ତ ଅଛି"
-        : lang === "hi"
-        ? "उपज का रंग, आकार और सतह साफ व दाग-रहित है"
-        : "Clean skin/surface coloration with no visible fungal lesions, rot, or insect damage",
-    ],
-    causes: [
-      lang === "or"
-        ? "ସଠିକ୍ ସମୟରେ ଅମଳ ଏବଂ ଉତ୍ତମ ଫସଲ ପରିଚାଳନା"
-        : lang === "hi"
-        ? "सही समय पर कटाई और अच्छी फसल देखभाल"
-        : "Timely harvest and sound pre-harvest crop management",
-    ],
-    prevention: [
-      lang === "or"
-        ? "ପରିବହନ ସମୟରେ ସଫା ଏବଂ ବାୟୁ ଚଳାଚଳ ଥିବା କ୍ରେଟ୍ ବ୍ୟବହାର କରନ୍ତୁ"
-        : lang === "hi"
-        ? "परिवहन के दौरान साफ और हवादार क्रेट का उपयोग करें"
-        : "Pack in clean, ventilated crates to prevent bruising during transit",
-    ],
-    treatment: [
-      lang === "or"
-        ? "କୌଣସି ଉପଚାର ଆବଶ୍ୟକ ନାହିଁ — ସିଧା FPO କ୍ଲଷ୍ଟର ପୁଲ୍‌ରେ ଯୋଗ ଦିଅନ୍ତୁ"
-        : lang === "hi"
-        ? "किसी उपचार की आवश्यकता नहीं — सीधे FPO क्लस्टर पूल में शामिल करें"
-        : "No treatment needed — eligible for top-tier institutional hub pricing",
-    ],
-  };
-}
-
-export default function KrishiSetuPage() {
-  const [mounted, setMounted] = useState(false);
-
-  const [activeTab, setActiveTab] = useState<MainTab>("pooling");
-  const [lang, setLang] = useState<Lang>("en");
-  const [selectedDistrict, setSelectedDistrict] = useState<string>(ODISHA_DISTRICTS[0].value);
-  const [selectedProduceId, setSelectedProduceId] = useState<string>("tomato-hybrid");
-
-  // Farmer Auth Gate State (locked until signed in or registered)
-  const [authMode, setAuthMode] = useState<AuthMode>("signin");
-  const [currentFarmer, setCurrentFarmer] = useState<FarmerAccount | null>(null);
-  const [registeredFarmers, setRegisteredFarmers] = useState<
-    Record<string, FarmerAccount & { password: string }>
-  >(() => {
-    if (typeof window === "undefined") return {};
-    try {
-      const saved = window.localStorage.getItem(FARMERS_STORAGE_KEY);
-      return saved ? JSON.parse(saved) : {};
-    } catch {
-      return {};
-    }
-  });
-  const [authFullName, setAuthFullName] = useState<string>("");
-  const [authMobile, setAuthMobile] = useState<string>("");
-  const [authVillage, setAuthVillage] = useState<string>("");
-  const [authPassword, setAuthPassword] = useState<string>("");
-  const [showAuthPassword, setShowAuthPassword] = useState<boolean>(false);
-  const [authError, setAuthError] = useState<string | null>(null);
-  const [authSuccess, setAuthSuccess] = useState<string | null>(null);
-  const [authLoading, setAuthLoading] = useState<boolean>(false);
-
-  // Forgot Password OTP State
-  const [otpSent, setOtpSent] = useState<boolean>(false);
-  const [generatedOtp, setGeneratedOtp] = useState<string>("");
-  const [resetOtpInput, setResetOtpInput] = useState<string>("");
-  const [newPasswordInput, setNewPasswordInput] = useState<string>("");
-  const [confirmPasswordInput, setConfirmPasswordInput] = useState<string>("");
-  const [showNewPassword, setShowNewPassword] = useState<boolean>(false);
-  const [showConfirmPassword, setShowConfirmPassword] = useState<boolean>(false);
-
-  // Produce & Weight Search state (Tab 2)
-  const [searchQuery, setSearchQuery] = useState<string>("");
-  const [categoryFilter, setCategoryFilter] = useState<string>("All");
-  const [lotWeightQtl, setLotWeightQtl] = useState<number>(4.5);
-
-  // Join FPO Cluster Pool form state (Tab 1 only)
-  const [farmerName, setFarmerName] = useState<string>("");
-  const [villageBlock, setVillageBlock] = useState<string>("");
-  const [joinQtyQtl, setJoinQtyQtl] = useState<string>("4.2");
-  const [phone, setPhone] = useState<string>("");
-  const [poolMembers, setPoolMembers] = useState<PoolMember[]>([
-    { id: "m1", farmerName: "Ramesh Kumar", village: "Jatni Block", quantityQtl: 34.0 },
-    { id: "m2", farmerName: "Subrat Swain", village: "Balianta", quantityQtl: 34.0 },
-  ]);
-
-  // Plant Disease & Grading Scan state (Tab 3)
-  const [scanPreview, setScanPreview] = useState<string | null>(null);
-  const [scanDiagnosis, setScanDiagnosis] = useState<{
-    key: ScanDiagnosisKey;
-    confidence: string;
-  } | null>(null);
-  const [scanAnalyzing, setScanAnalyzing] = useState<boolean>(false);
+  const catalogWithLivePrices = useMemo(
+    () =>
+      PRODUCE_CATALOG.map((item) => {
+        const live = livePrices[item.id];
+        return live ? { ...item, ratePerQtl: live.ratePerQtl } : item;
+      }),
+    [livePrices]
+  );
 
   useEffect(() => {
-    setMounted(true);
+    const handleOutsideClick = (event: MouseEvent) => {
+      if (
+        activeProduceBoxRef.current &&
+        !activeProduceBoxRef.current.contains(event.target as Node)
+      ) {
+        setActiveProduceDropdownOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", handleOutsideClick);
+    return () => document.removeEventListener("mousedown", handleOutsideClick);
+  }, []);
+
+  const stopSpeech = useCallback(() => {
+    if (typeof window !== "undefined" && "speechSynthesis" in window) {
+      window.speechSynthesis.cancel();
+    }
+    setSpeakingMsgId(null);
+  }, []);
+
+  const stopCameraStream = useCallback(() => {
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach((track) => track.stop());
+      streamRef.current = null;
+    }
+    setCameraOpen(false);
   }, []);
 
   useEffect(() => {
-    try {
-      window.localStorage.setItem(FARMERS_STORAGE_KEY, JSON.stringify(registeredFarmers));
-    } catch {
-      // Ignore storage errors
-    }
-  }, [registeredFarmers]);
-
-  const t = UI_TEXT[lang];
-
-  const activeDistrictObj = useMemo(
-    () => ODISHA_DISTRICTS.find((d) => d.value === selectedDistrict) || ODISHA_DISTRICTS[0],
-    [selectedDistrict]
-  );
-
-  const districtShortLabel = activeDistrictObj.label[lang].split("•")[0].trim();
-
-  const activeProduce = useMemo(
-    () => PRODUCE_CATALOG.find((item) => item.id === selectedProduceId) || PRODUCE_CATALOG[0],
-    [selectedProduceId]
-  );
-
-  const scanReport = useMemo(() => {
-    if (!scanDiagnosis) return null;
-    return buildDiseaseReportByKey(scanDiagnosis.key, scanDiagnosis.confidence, lang);
-  }, [scanDiagnosis, lang]);
-
-  const nrpStats = useMemo(() => {
-    const gross = activeProduce.ratePerQtl;
-    const mandiCess = Math.round(gross * 0.02);
-    const agentComm = Math.round(gross * 0.06);
-    const shrinkage = Math.round(gross * 0.025);
-    const mandiNet = gross - activeProduce.mandiFreightPerQtl - mandiCess - agentComm - shrinkage;
-
-    const crateFee = Math.round(gross * 0.01);
-    const pooledNet = gross - activeProduce.pooledFreightPerQtl - crateFee;
-    const gainPerQtl = pooledNet - mandiNet;
-
-    return {
-      gross,
-      mandiCess,
-      agentComm,
-      shrinkage,
-      mandiNet,
-      crateFee,
-      pooledNet,
-      gainPerQtl,
+    return () => {
+      stopCameraStream();
+      stopSpeech();
     };
-  }, [activeProduce]);
+  }, [stopCameraStream, stopSpeech]);
 
-  const totalPoolQtl = useMemo(
-    () => poolMembers.reduce((sum, member) => sum + member.quantityQtl, 0),
-    [poolMembers]
+  useEffect(() => {
+    if (cameraOpen && videoRef.current && streamRef.current) {
+      videoRef.current.srcObject = streamRef.current;
+      videoRef.current.play().catch(() => {});
+    }
+  }, [cameraOpen]);
+
+  const applySelectedImage = useCallback(
+    (file: File) => {
+      if (!file.type.startsWith("image/")) return;
+      stopCameraStream();
+      setUploadedFile(file);
+      setUploadedFileName(file.name);
+      setUploadedPreviewUrl(URL.createObjectURL(file));
+      setScanResult(null);
+      setScanError(null);
+    },
+    [stopCameraStream]
   );
 
-  const filteredProduce = useMemo(() => {
-    return PRODUCE_CATALOG.filter((item) => {
-      const matchesCategory = categoryFilter === "All" || item.category === categoryFilter;
-      const q = searchQuery.toLowerCase();
-      const matchesSearch =
-        item.name.en.toLowerCase().includes(q) ||
-        item.name.or.toLowerCase().includes(q) ||
-        item.name.hi.toLowerCase().includes(q) ||
-        item.category.toLowerCase().includes(q);
-      return matchesCategory && matchesSearch;
-    });
-  }, [searchQuery, categoryFilter]);
-
-  const switchAuthMode = (mode: AuthMode) => {
-    setAuthMode(mode);
-    setAuthError(null);
-    setAuthSuccess(null);
-    setShowAuthPassword(false);
-    setShowNewPassword(false);
-    setShowConfirmPassword(false);
-    if (mode !== "forgot") {
-      setOtpSent(false);
-      setResetOtpInput("");
-      setNewPasswordInput("");
-      setConfirmPasswordInput("");
-    }
-  };
-
-  const applySignedInFarmer = (account: FarmerAccount) => {
-    setCurrentFarmer(account);
-    setFarmerName(account.full_name);
-    setVillageBlock(account.village_block);
-    setPhone(account.mobile);
-    if (ODISHA_DISTRICTS.some((d) => d.value === account.district)) {
-      setSelectedDistrict(account.district);
-    }
-    setAuthPassword("");
-    setShowAuthPassword(false);
-    setAuthError(null);
-    setAuthSuccess(null);
-  };
-
-  const handleRequestPasswordOtp = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setAuthError(null);
-    setAuthSuccess(null);
-
-    const cleanMobile = normalizeMobileClient(authMobile);
-    if (!/^\d{10}$/.test(cleanMobile)) {
-      setAuthError("Enter a valid 10-digit registered mobile number.");
+  const startCameraCapture = async () => {
+    setCameraError(null);
+    if (
+      typeof navigator === "undefined" ||
+      !navigator.mediaDevices ||
+      !navigator.mediaDevices.getUserMedia
+    ) {
+      setCameraError(t.cameraErrorText);
       return;
     }
-
-    setAuthLoading(true);
     try {
-      try {
-        const res = await fetch(`${API_BASE_URL}/auth/forgot-password`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ mobile: cleanMobile }),
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: { ideal: "environment" } },
+        audio: false,
+      });
+      streamRef.current = stream;
+      setCameraOpen(true);
+    } catch {
+      setCameraError(t.cameraErrorText);
+    }
+  };
+
+  const snapCameraPhoto = () => {
+    const video = videoRef.current;
+    const canvas = canvasRef.current;
+    if (!video || !canvas) return;
+
+    const width = video.videoWidth || 640;
+    const height = video.videoHeight || 480;
+    canvas.width = width;
+    canvas.height = height;
+
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    ctx.drawImage(video, 0, 0, width, height);
+
+    canvas.toBlob(
+      (blob) => {
+        if (!blob) return;
+        const fileName = `camera-${Date.now()}.jpg`;
+        const capturedFile = new File([blob], fileName, {
+          type: "image/jpeg",
         });
-        if (res.ok) {
-          const data = await res.json();
-          const code = data.dev_otp || String(Math.floor(100000 + Math.random() * 900000));
-          setGeneratedOtp(code);
-          setOtpSent(true);
-          setAuthSuccess(`OTP sent to ${cleanMobile} (Demo OTP: ${code})`);
-          setAuthLoading(false);
-          return;
-        }
-        const errData = await res.json().catch(() => null);
-        const detailMsg = typeof errData?.detail === "string" ? errData.detail : "";
-        if (res.status === 404 && detailMsg && detailMsg !== "Not Found") {
-          setAuthError(detailMsg);
-          setAuthLoading(false);
-          return;
-        }
-      } catch {
-        // Fallback when backend is offline
-      }
-
-      if (!registeredFarmers[cleanMobile]) {
-        setAuthError("No farmer account found with this mobile number. Please sign up first.");
-        setAuthLoading(false);
-        return;
-      }
-
-      const fallbackCode = String(Math.floor(100000 + Math.random() * 900000));
-      setGeneratedOtp(fallbackCode);
-      setOtpSent(true);
-      setAuthSuccess(`OTP sent to ${cleanMobile} (Demo OTP: ${fallbackCode})`);
-    } finally {
-      setAuthLoading(false);
-    }
+        applySelectedImage(capturedFile);
+      },
+      "image/jpeg",
+      0.9
+    );
   };
 
-  const handleConfirmResetPassword = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setAuthError(null);
-    setAuthSuccess(null);
+  const district = useMemo(
+    () =>
+      ODISHA_DISTRICTS.find((d) => d.id === selectedDistrictId) ??
+      ODISHA_DISTRICTS[0],
+    [selectedDistrictId]
+  );
 
-    const cleanMobile = normalizeMobileClient(authMobile);
-    const cleanOtp = resetOtpInput.replace(/\D/g, "");
+  const produce = useMemo(
+    () => catalogWithLivePrices.find((p) => p.id === selectedProduceId) ?? null,
+    [catalogWithLivePrices, selectedProduceId]
+  );
 
-    if (!/^\d{6}$/.test(cleanOtp)) {
-      setAuthError("Enter the 6-digit OTP code.");
-      return;
-    }
-    if (newPasswordInput.length < 8) {
-      setAuthError("New password must be at least 8 characters.");
-      return;
-    }
-    if (newPasswordInput !== confirmPasswordInput) {
-      setAuthError("New password and confirmation do not match.");
-      return;
-    }
+  const activeProduceMatches = useMemo(() => {
+    const q = activeProduceSearch.trim().toLowerCase();
+    if (!q) return catalogWithLivePrices;
+    return catalogWithLivePrices.filter(
+      (item) =>
+        item.name.toLowerCase().includes(q) ||
+        item.nameOr.includes(q) ||
+        item.nameHi.includes(q) ||
+        item.category.toLowerCase().includes(q)
+    );
+  }, [activeProduceSearch, catalogWithLivePrices]);
 
-    setAuthLoading(true);
-    try {
+  useEffect(() => {
+    let cancelled = false;
+
+    const fetchOpenMeteo = async (
+      lat: number,
+      lon: number,
+      locationLabel: string
+    ) => {
       try {
-        const res = await fetch(`${API_BASE_URL}/auth/reset-password`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            mobile: cleanMobile,
-            otp: cleanOtp,
-            new_password: newPasswordInput,
+        const url = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,apparent_temperature,relative_humidity_2m,wind_speed_10m,weather_code&timezone=auto`;
+        const res = await fetch(url);
+        if (!res.ok) return;
+        const data = await res.json();
+        const cur = data?.current;
+        if (!cur || cancelled) return;
+
+        const code = Number(cur.weather_code ?? 0);
+        const tempC = Math.round(Number(cur.temperature_2m ?? 21));
+        const feelsLikeC = Math.round(
+          Number(cur.apparent_temperature ?? tempC)
+        );
+        const humidity = Math.round(Number(cur.relative_humidity_2m ?? 75));
+        const windKmh = Math.round(Number(cur.wind_speed_10m ?? 6));
+        const cond: WeatherCondition =
+          code >= 51 ? "rain" : code >= 2 ? "cloudy" : "clear";
+
+        setWeather(cond);
+        setLiveWeather({
+          tempC,
+          feelsLikeC,
+          humidity,
+          windKmh,
+          condition: cond,
+          spraySafe: cond !== "rain" && windKmh <= 15,
+          locationLabel,
+          updatedAt: new Date().toLocaleTimeString([], {
+            hour: "2-digit",
+            minute: "2-digit",
           }),
         });
-        if (res.ok) {
-          setRegisteredFarmers((prev) =>
-            prev[cleanMobile]
-              ? { ...prev, [cleanMobile]: { ...prev[cleanMobile], password: newPasswordInput } }
-              : prev
-          );
-          setOtpSent(false);
-          setResetOtpInput("");
-          setNewPasswordInput("");
-          setConfirmPasswordInput("");
-          setShowNewPassword(false);
-          setShowConfirmPassword(false);
-          setAuthMode("signin");
-          setAuthSuccess("Password reset successful. Sign in with your new password.");
-          setAuthLoading(false);
-          return;
-        }
-        const errData = await res.json().catch(() => null);
-        const detailMsg = typeof errData?.detail === "string" ? errData.detail : "";
-        if (detailMsg && detailMsg !== "Not Found") {
-          setAuthError(detailMsg);
-          setAuthLoading(false);
-          return;
-        }
       } catch {
-        // Fallback when backend is offline
+        // Retain previous weather reading if offline
       }
+    };
 
-      if (cleanOtp !== generatedOtp) {
-        setAuthError("Invalid OTP code.");
-        setAuthLoading(false);
+    if (
+      useGpsLocation &&
+      typeof navigator !== "undefined" &&
+      "geolocation" in navigator
+    ) {
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          const lat = Number(pos.coords.latitude.toFixed(4));
+          const lon = Number(pos.coords.longitude.toFixed(4));
+          fetchOpenMeteo(lat, lon, `${lat}°N, ${lon}°E`);
+        },
+        () => {
+          setUseGpsLocation(false);
+          fetchOpenMeteo(district.lat, district.lon, district.hub);
+        },
+        { enableHighAccuracy: true, timeout: 6000 }
+      );
+    } else {
+      fetchOpenMeteo(district.lat, district.lon, district.hub);
+    }
+
+    return () => {
+      cancelled = true;
+    };
+  }, [district.lat, district.lon, district.hub, useGpsLocation]);
+
+  const loadPooledFarmers = useCallback(async (districtId: string) => {
+    try {
+      const res = await fetch(
+        `${API_BASE}/pool/farmers?district=${encodeURIComponent(districtId)}`
+      );
+      if (!res.ok) return;
+      const data = await res.json();
+      const rawList = Array.isArray(data) ? data : data?.farmers;
+      if (Array.isArray(rawList) && rawList.length > 0) {
+        const mapped: PoolMember[] = rawList.map(
+          (row: Record<string, unknown>, idx: number) => ({
+            id: String(row.id ?? row.farmer_id ?? `api-${idx}`),
+            name: String(row.name ?? row.farmer_name ?? "Farmer"),
+            cluster: String(
+              row.cluster ?? row.village_block ?? `${districtId} Cluster`
+            ),
+            distanceKm: Number(row.distanceKm ?? row.distance_km ?? 4.5),
+            phone: String(row.phone ?? "94370-00000"),
+            weightKg: Number(row.weightKg ?? row.weight_kg ?? 500),
+          })
+        );
+        setMembers(mapped);
+      }
+    } catch {
+      // Keep current members when backend pool list is unavailable
+    }
+  }, []);
+
+  useEffect(() => {
+    loadPooledFarmers(selectedDistrictId);
+  }, [selectedDistrictId, loadPooledFarmers]);
+
+  const loadDealersFromApi = useCallback(async (districtId: string) => {
+    try {
+      const res = await fetch(
+        `${API_BASE}/dealers?district=${encodeURIComponent(districtId)}`
+      );
+      if (!res.ok) return;
+      const data = await res.json();
+      const rawList = Array.isArray(data)
+        ? data
+        : data?.dealers ?? data?.buyers ?? [];
+      if (!Array.isArray(rawList)) return;
+
+      const mapped: DealerRecord[] = rawList
+        .map((row: Record<string, unknown>, idx: number) => ({
+          id: String(row.id ?? row.dealer_id ?? `d-${idx}`),
+          name: String(
+            row.name ?? row.dealer_name ?? row.buyer_name ?? ""
+          ).trim(),
+          hub: String(row.hub ?? row.market ?? ""),
+          phone: String(row.phone ?? ""),
+          distanceKm: Number(row.distanceKm ?? row.distance_km ?? 12.0),
+        }))
+        .filter((d) => d.name.length > 0);
+
+      setLiveDealers(mapped);
+      setDealersSyncedAt(
+        new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+      );
+    } catch {
+      // Keep fallback buyer from ODISHA_DISTRICTS if offline
+    }
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    const runSync = async () => {
+      if (cancelled) return;
+      await loadDealersFromApi(selectedDistrictId);
+    };
+
+    runSync();
+    const intervalId = window.setInterval(runSync, DEALERS_POLL_MS);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(intervalId);
+    };
+  }, [selectedDistrictId, loadDealersFromApi]);
+
+  const activeBuyer = liveDealers[0]?.name || district.buyer;
+  const activeBuyerDistance = liveDealers[0]?.distanceKm ?? district.distanceKm;
+
+  const filteredProduce = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return catalogWithLivePrices.filter((item) => {
+      const matchesCat =
+        categoryFilter === "All" || item.category === categoryFilter;
+      const matchesQuery =
+        !q ||
+        item.name.toLowerCase().includes(q) ||
+        item.nameOr.includes(q) ||
+        item.nameHi.includes(q) ||
+        item.category.toLowerCase().includes(q);
+      return matchesCat && matchesQuery;
+    });
+  }, [searchQuery, categoryFilter, catalogWithLivePrices]);
+
+  const grossRate = produce ? produce.ratePerQtl : 0;
+  const soloFreight = produce ? district.soloFreightPerQtl : 0;
+  const mandiCess = produce ? Math.round(grossRate * 0.02) : 0;
+  const agentCommission = produce ? Math.round(grossRate * 0.06) : 0;
+  const weighmentShrinkage = produce ? Math.round(grossRate * 0.025) : 0;
+  const apmcNetInHand = produce
+    ? Math.max(
+        0,
+        grossRate -
+          soloFreight -
+          mandiCess -
+          agentCommission -
+          weighmentShrinkage
+      )
+    : 0;
+
+  const pooledFreight = produce ? district.pooledFreightPerQtl : 0;
+  const crateGradingFee = produce ? Math.round(grossRate * 0.01) : 0;
+  const pooledTrueNrp = produce
+    ? Math.max(0, grossRate - pooledFreight - crateGradingFee)
+    : 0;
+  const perQtlGain = produce ? pooledTrueNrp - apmcNetInHand : 0;
+
+  const totalPoolKg = useMemo(
+    () => members.reduce((sum, m) => sum + m.weightKg, 0),
+    [members]
+  );
+  const totalPoolQtl = Math.round(totalPoolKg / 100);
+  const fillPercent = Math.min(100, Math.round((totalPoolQtl / 68) * 100));
+
+  const activeFarmerLabel =
+    farmerName.trim() || members[0]?.name || "Subash Nayak";
+
+  const farmerLotQtl = Math.max(0.1, (Number(lotKg) || 450) / 100);
+  const totalFarmerNet = Math.round(pooledTrueNrp * farmerLotQtl);
+  const totalFarmerGain = Math.round(perQtlGain * farmerLotQtl);
+  const gainPct =
+    produce && apmcNetInHand > 0
+      ? ((perQtlGain / apmcNetInHand) * 100).toFixed(1)
+      : "0.0";
+
+  const effectiveWeightQtl = useMemo(() => {
+    if (lotWeightInput.trim() === "") return 0;
+    const parsed = Number(lotWeightInput);
+    return Number.isFinite(parsed) && parsed >= 0 ? parsed : 0;
+  }, [lotWeightInput]);
+
+  const weightSearchKg = Math.round(effectiveWeightQtl * 100);
+  const weightSearchPooledValue = Math.round(pooledTrueNrp * effectiveWeightQtl);
+  const weightSearchGain = Math.round(perQtlGain * effectiveWeightQtl);
+
+  const simSoloPerQtl = Math.round(
+    (baseFreightRate * 35 * roadFactor) / Math.max(1, simLotQtl)
+  );
+  const simPooledPerQtl = Math.max(
+    18,
+    Math.round(simSoloPerQtl * 0.45 + 14 * roadFactor)
+  );
+  const simSavingsPerQtl = Math.max(0, simSoloPerQtl - simPooledPerQtl);
+
+  const speakTextOnDemand = useCallback(
+    (text: string, msgId: string) => {
+      if (typeof window === "undefined" || !("speechSynthesis" in window)) {
         return;
       }
-
-      setRegisteredFarmers((prev) => {
-        const existing = prev[cleanMobile];
-        if (!existing) return prev;
-        return {
-          ...prev,
-          [cleanMobile]: { ...existing, password: newPasswordInput },
-        };
-      });
-      setOtpSent(false);
-      setResetOtpInput("");
-      setNewPasswordInput("");
-      setConfirmPasswordInput("");
-      setShowNewPassword(false);
-      setShowConfirmPassword(false);
-      setAuthMode("signin");
-      setAuthSuccess("Password reset successful. Sign in with your new password.");
-    } finally {
-      setAuthLoading(false);
-    }
-  };
-
-  const handleAuthSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setAuthError(null);
-    setAuthSuccess(null);
-
-    const cleanMobile = normalizeMobileClient(authMobile);
-    if (!/^\d{10}$/.test(cleanMobile)) {
-      setAuthError("Enter a valid 10-digit mobile number.");
-      return;
-    }
-    if (authPassword.length < 8) {
-      setAuthError("Password must be at least 8 characters.");
-      return;
-    }
-
-    setAuthLoading(true);
-    try {
-      if (authMode === "signup") {
-        if (authFullName.trim().length < 2) {
-          setAuthError("Enter your full name.");
-          setAuthLoading(false);
-          return;
-        }
-        const payload = {
-          full_name: authFullName.trim(),
-          mobile: cleanMobile,
-          district: selectedDistrict,
-          village_block: authVillage.trim() || districtShortLabel,
-          password: authPassword,
-        };
-
-        try {
-          const res = await fetch(`${API_BASE_URL}/auth/signup`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(payload),
-          });
-          if (res.ok) {
-            const data = await res.json();
-            setRegisteredFarmers((prev) => ({
-              ...prev,
-              [cleanMobile]: { ...data.farmer, password: authPassword },
-            }));
-            applySignedInFarmer(data.farmer);
-            setAuthLoading(false);
-            return;
-          }
-          if (res.status === 409) {
-            setAuthError("This mobile number is already registered. Switch to Sign In.");
-            setAuthLoading(false);
-            return;
-          }
-        } catch {
-          // Backend unreachable: persist locally in localStorage
-        }
-
-        const localAccount: FarmerAccount = {
-          full_name: payload.full_name,
-          mobile: payload.mobile,
-          district: payload.district,
-          village_block: payload.village_block,
-          role: "farmer",
-        };
-        setRegisteredFarmers((prev) => ({
-          ...prev,
-          [cleanMobile]: { ...localAccount, password: authPassword },
-        }));
-        applySignedInFarmer(localAccount);
-      } else {
-        try {
-          const res = await fetch(`${API_BASE_URL}/auth/signin`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ mobile: cleanMobile, password: authPassword }),
-          });
-          if (res.ok) {
-            const data = await res.json();
-            setRegisteredFarmers((prev) => ({
-              ...prev,
-              [cleanMobile]: { ...data.farmer, password: authPassword },
-            }));
-            applySignedInFarmer(data.farmer);
-            setAuthLoading(false);
-            return;
-          }
-          const errData = await res.json().catch(() => null);
-          const detailMsg = typeof errData?.detail === "string" ? errData.detail : "";
-          if (res.status === 404 && detailMsg && detailMsg !== "Not Found") {
-            setAuthError(detailMsg);
-            setAuthLoading(false);
-            return;
-          }
-          if (res.status === 401) {
-            setAuthError(detailMsg || "Incorrect password. Please try again.");
-            setAuthLoading(false);
-            return;
-          }
-        } catch {
-          // Backend unreachable: verify against localStorage registered farmers
-        }
-
-        const existing = registeredFarmers[cleanMobile];
-        if (!existing) {
-          setAuthError("This mobile number is not registered yet. Please click Farmer Sign Up first.");
-          setAuthLoading(false);
-          return;
-        }
-        if (existing.password !== authPassword) {
-          setAuthError("Incorrect password. Please try again or use Forgot Password.");
-          setAuthLoading(false);
-          return;
-        }
-        const { password: _pw, ...account } = existing;
-        applySignedInFarmer(account);
+      if (speakingMsgId === msgId) {
+        stopSpeech();
+        return;
       }
-    } finally {
-      setAuthLoading(false);
-    }
-  };
+      window.speechSynthesis.cancel();
+      const utterance = new SpeechSynthesisUtterance(text);
+      utterance.lang =
+        lang === "hi" ? "hi-IN" : lang === "or" ? "or-IN" : "en-IN";
+      utterance.onend = () => setSpeakingMsgId(null);
+      utterance.onerror = () => setSpeakingMsgId(null);
+      setSpeakingMsgId(msgId);
+      window.speechSynthesis.speak(utterance);
+    },
+    [lang, speakingMsgId, stopSpeech]
+  );
 
-  const handleSignOut = () => {
-    setCurrentFarmer(null);
-    setAuthPassword("");
-    setShowAuthPassword(false);
-    setAuthError(null);
-    setAuthSuccess(null);
-  };
+  const generateConversationalReply = useCallback(
+    (rawQuestion: string, targetLang: LangCode = lang): string => {
+      const q = rawQuestion.trim().toLowerCase();
+      const firstName = activeFarmerLabel.split(" ")[0];
 
-  const handleJoinPool = (e: React.FormEvent) => {
-    e.preventDefault();
-    const parsedQty = parseFloat(joinQtyQtl);
-    if (!farmerName.trim() || isNaN(parsedQty) || parsedQty <= 0) return;
+      if (
+        /^(hi|hello|hey|namaskar|namaste|kemiti|kaise)\b/.test(q) ||
+        q.includes("how are you")
+      ) {
+        if (targetLang === "or") {
+          return `ନମସ୍କାର ${firstName} ଭାଇ! ମୁଁ ଭଲ ଅଛି। କୁହନ୍ତୁ, ଆଜି ${district.hub} ମଣ୍ଡି ଦର, 50 କ୍ୱିଣ୍ଟାଲ ଟ୍ରକ୍ ପୁଲିଂ କିମ୍ବା ଆପଣଙ୍କ ଫସଲ ବିଷୟରେ କ'ଣ ଜାଣିବାକୁ ଚାହୁଁଛନ୍ତି?`;
+        }
+        if (targetLang === "hi") {
+          return `नमस्कार ${firstName} जी! मैं बिल्कुल ठीक हूं। बताइए, आज ${district.hub} मंडी के भाव, 50 क्विंटल ट्रक पूलिंग या आपकी फसल के बारे में क्या बात करें?`;
+        }
+        return `Namaskar ${firstName}! Doing great—glad you're here. What's on your mind today? We can check mandi prices in ${district.hub}, see how 50 Qtl truck pooling boosts your profit, or check if today's weather is good for spraying.`;
+      }
 
-    setPoolMembers((prev) => [
-      ...prev,
-      {
-        id: `m-${Date.now()}`,
-        farmerName: farmerName.trim(),
-        village: villageBlock.trim() || districtShortLabel,
-        quantityQtl: parsedQty,
-      },
-    ]);
-    if (!currentFarmer) {
-      setFarmerName("");
-      setVillageBlock("");
-      setPhone("");
-    }
-  };
+      const matchedCrop = catalogWithLivePrices.find(
+        (item) =>
+          q.includes(item.id) ||
+          q.includes(item.name.toLowerCase()) ||
+          q.includes(item.nameOr) ||
+          q.includes(item.nameHi) ||
+          (item.id === "okra" && q.includes("bhindi")) ||
+          (item.id === "turmeric" && q.includes("haldi"))
+      );
 
-  const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+      if (matchedCrop) {
+        const cropApmc =
+          matchedCrop.ratePerQtl -
+          district.soloFreightPerQtl -
+          Math.round(matchedCrop.ratePerQtl * 0.105);
+        const cropPooled =
+          matchedCrop.ratePerQtl -
+          district.pooledFreightPerQtl -
+          Math.round(matchedCrop.ratePerQtl * 0.01);
+        const cropGain = cropPooled - cropApmc;
 
-    if (scanPreview) {
-      URL.revokeObjectURL(scanPreview);
-    }
-    setScanPreview(URL.createObjectURL(file));
-    setScanAnalyzing(true);
+        if (targetLang === "or") {
+          return `ଦେଖନ୍ତୁ ${firstName} ଭାଇ, ${district.hub}ରେ ଏବେ ${matchedCrop.nameOr} (${matchedCrop.name}) ₹${matchedCrop.ratePerQtl}/qtl (₹${formatPerKg(matchedCrop.ratePerQtl)}/kg) ଚାଲିଛି। ଯଦି ଆପଣ ସାଧାରଣ ମଣ୍ଡିରେ ବିକିବେ ତେବେ ହାତକୁ ₹${cropApmc}/qtl ଆସିବ, କିନ୍ତୁ କୃଷିସେତୁ ପୁଲିଂରେ ସିଧା ₹${cropPooled}/qtl ପାଇବେ—ଅର୍ଥାତ୍ ପ୍ରତି କ୍ୱିଣ୍ଟାଲରେ ₹${cropGain} ଅଧିକ ଲାଭ!`;
+        }
+        if (targetLang === "hi") {
+          return `देखिए ${firstName} जी, ${district.hub} में अभी ${matchedCrop.nameHi} (${matchedCrop.name}) ₹${matchedCrop.ratePerQtl}/qtl (₹${formatPerKg(matchedCrop.ratePerQtl)}/kg) चल रहा है। अगर आप सामान्य मंडी में बेचेंगे तो हाथ में ₹${cropApmc}/qtl आएंगे, लेकिन कृषिसेतु पूलिंग से सीधे ₹${cropPooled}/qtl मिलेंगे—यानी हर क्विंटल पर ₹${cropGain} ज्यादा मुनाफा!`;
+        }
+        return `Here's the deal for ${matchedCrop.name} in ${district.hub}: the current rate is ₹${matchedCrop.ratePerQtl}/qtl (₹${formatPerKg(matchedCrop.ratePerQtl)}/kg, ${matchedCrop.demandTrend}). Selling solo at a regular APMC mandi leaves you around ₹${cropApmc}/qtl after cuts, whereas pooling through KrishiSetu puts ₹${cropPooled}/qtl straight in your pocket—that's ₹${cropGain}/qtl extra for you.`;
+      }
+
+      if (
+        q.includes("weather") ||
+        q.includes("spray") ||
+        q.includes("rain") ||
+        q.includes("wind") ||
+        q.includes("humidity") ||
+        q.includes("ପାଣିପାଗ") ||
+        q.includes("ସ୍ପ୍ରେ") ||
+        q.includes("मौसम") ||
+        q.includes("छिड़काव")
+      ) {
+        const temp = liveWeather ? `${liveWeather.tempC}°C` : "22°C";
+        const hum = liveWeather ? `${liveWeather.humidity}%` : "78%";
+        const wind = liveWeather ? `${liveWeather.windKmh} km/h` : "6 km/h";
+        const safe = liveWeather ? liveWeather.spraySafe : weather !== "rain";
+
+        if (targetLang === "or") {
+          return `${district.hub}ରେ ଏବେ ତାପମାତ୍ରା ${temp}, ଆର୍ଦ୍ରତା ${hum} ଏବଂ ପବନ ${wind} ଅଛି। ${
+            safe
+              ? "ପାଣିପାଗ ବହୁତ ଭଲ ଅଛି—ଆପଣ ଆରାମରେ ସକାଳ କିମ୍ବା ସନ୍ଧ୍ୟାରେ ସ୍ପ୍ରେ କରିପାରିବେ।"
+              : "ବର୍ଷା କିମ୍ବା ପବନ ଯୋଗୁଁ ଏବେ ସ୍ପ୍ରେ କରନ୍ତୁ ନାହିଁ, ଔଷଧ ଧୋଇ ହୋଇଯାଇପାରେ।"
+          }`;
+        }
+        if (targetLang === "hi") {
+          return `${district.hub} में अभी तापमान ${temp}, नमी ${hum} और हवा की रफ्तार ${wind} है। ${
+            safe
+              ? "मौसम बिल्कुल साफ है—आप सुबह या शाम के समय आराम से छिड़काव कर सकते हैं।"
+              : "बारिश या तेज हवा की वजह से अभी छिड़काव न करें, वरना दवाई बह सकती है।"
+          }`;
+        }
+        return `Right now in ${district.hub}, it's ${temp} with ${hum} humidity and a ${wind} breeze. ${
+          safe
+            ? "You're good to go—conditions are calm and safe for spraying your crops."
+            : "I'd hold off on spraying right now since rain or wind could wash it off."
+        }`;
+      }
+
+      if (
+        q.includes("pool") ||
+        q.includes("50") ||
+        q.includes("truck") ||
+        q.includes("cluster") ||
+        q.includes("freight") ||
+        q.includes("ପୁଲିଂ") ||
+        q.includes("ଟ୍ରକ୍") ||
+        q.includes("पूलिंग") ||
+        q.includes("ट्रक")
+      ) {
+        if (targetLang === "or") {
+          return `ଏହା ବହୁତ ସହଜ! ଆପଣ ଏକା ଛୋଟ ଗାଡ଼ିରେ ମଣ୍ଡି ଗଲେ ₹${district.soloFreightPerQtl}/qtl ଭଡ଼ା ଲାଗେ। କିନ୍ତୁ ପାଖ ଚାଷୀଙ୍କ ସହ ମିଶି 50 Qtl (5,000 kg) ପୂରଣ କଲେ ବଡ଼ ଟ୍ରକ୍ ଭଡ଼ା ମାତ୍ର ₹${district.pooledFreightPerQtl}/qtl ପଡ଼େ ଏବଂ ମଣ୍ଡି କମିଶନ ମଧ୍ୟ ଲାଗେ ନାହିଁ। ଏବେ ${district.hub} ପୁଲରେ ${totalPoolQtl} Qtl ଜମା ହୋଇସାରିଛି!`;
+        }
+        if (targetLang === "hi") {
+          return `यह बहुत आसान है! अगर आप अकेले छोटी गाड़ी से मंडी जाते हैं तो ₹${district.soloFreightPerQtl}/qtl भाड़ा लगता है। लेकिन आसपास के किसानों के साथ मिलकर 50 Qtl (5,000 kg) पूरा करने पर बड़े ट्रक का भाड़ा सिर्फ ₹${district.pooledFreightPerQtl}/qtl रह जाता है और 8% मंडी कटौती भी बच जाती है। अभी ${district.hub} पूल में ${totalPoolQtl} Qtl जमा हो चुका है!`;
+        }
+        return `It's simple: when you hire transport alone, freight eats up ₹${district.soloFreightPerQtl}/qtl. When farmers around ${district.hub} combine harvests to hit 50 Qtl (5,000 kg), we book a full truck at ₹${district.pooledFreightPerQtl}/qtl and waive the 8% mandi & agent fees. Your cluster is already at ${totalPoolQtl} Qtl (${fillPercent}% unlocked)!`;
+      }
+
+      if (
+        q.includes("rate") ||
+        q.includes("nrp") ||
+        q.includes("mandi") ||
+        q.includes("price") ||
+        q.includes("payout") ||
+        q.includes("ଦର") ||
+        q.includes("ମୂଲ୍ୟ") ||
+        q.includes("भाव") ||
+        q.includes("दाम")
+      ) {
+        const topRates = catalogWithLivePrices
+          .slice(0, 4)
+          .map(
+            (p) => `${p.name} at ₹${p.ratePerQtl}/qtl (₹${formatPerKg(p.ratePerQtl)}/kg)`
+          )
+          .join(", ");
+        if (targetLang === "or") {
+          return `${district.hub}ରେ ଆଜିର ତାଜା ଦର ହେଉଛି: ${topRates}। ଆପଣଙ୍କ ଫସଲ ଫାର୍ମଗେଟରୁ ଉଠିବାର ପରଦିନ (T+1) ସିଧା ବ୍ୟାଙ୍କ ଖାତାକୁ ଟଙ୍କା ଆସିଯିବ।`;
+        }
+        if (targetLang === "hi") {
+          return `${district.hub} में आज के ताजा भाव हैं: ${topRates}। आपके खेत से फसल उठने के अगले ही दिन (T+1) सीधा आपके बैंक खाते में भुगतान हो जाता है।`;
+        }
+        return `In ${district.hub} today, rates are: ${topRates}. Once we pick up from your farmgate, your payment lands directly in your bank account the next day (T+1).`;
+      }
+
+      if (
+        q.includes("disease") ||
+        q.includes("blight") ||
+        q.includes("leaf") ||
+        q.includes("spot") ||
+        q.includes("medicine") ||
+        q.includes("fungus") ||
+        q.includes("ରୋଗ") ||
+        q.includes("ଔଷଧ") ||
+        q.includes("रोग") ||
+        q.includes("दवा")
+      ) {
+        if (targetLang === "or") {
+          return `ଯଦି ପତ୍ର ବା ଫଳରେ ଦାଗ ଦେଖାଯାଉଛି, ତେବେ 'Plant Disease & Grading Scan' ଟ୍ୟାବକୁ ଯାଇ ଫଟୋ ପକାନ୍ତୁ। ମୁଁ ତୁରନ୍ତ ରୋଗର ନାମ, କାରଣ ଏବଂ ଉପଯୁକ୍ତ ଔଷଧ ବିଷୟରେ କହିଦେବି।`;
+        }
+        if (targetLang === "hi") {
+          return `अगर पत्ती या फल पर धब्बे दिख रहे हैं, तो 'Plant Disease & Grading Scan' टैब में जाकर एक फोटो डाल दें या कैमरे से खींच लें। मैं तुरंत बीमारी, बचाव और सही दवाई बता दूंगा।`;
+        }
+        return `If you're seeing spots or leaf curl, switch over to the Plant Disease & Grading Scan tab and drop or snap a photo. I'll show you what plant it is, what's causing it, how to stop it from spreading, and what treatment to use.`;
+      }
+
+      if (targetLang === "or") {
+        return `ମୁଁ ବୁଝିପାରିଲି! ଆପଣ ମୋତେ ଯେକୌଣସି ଫସଲର ଦର (ଯଥା: "ଟମାଟୋ ଦର" ବା "ଧାନ ଦର"), 50 Qtl ପୁଲିଂ କିମ୍ବା ଆଜିର ପାଣିପାଗ ବିଷୟରେ ପଚାରିପାରିବେ।`;
+      }
+      if (targetLang === "hi") {
+        return `जी बिल्कुल! आप मुझसे किसी भी फसल का ताजा भाव (जैसे "प्याज का भाव" या "धान का भाव"), 50 Qtl ट्रक पूलिंग या आज के मौसम के बारे में सीधे पूछ सकते हैं।`;
+      }
+      return `Got it! Feel free to ask me like you're chatting at the mandi—for example, ask "What is Onion selling for?", "How much do I save with 50 Qtl pooling?", or "Is it safe to spray today?"`;
+    },
+    [
+      activeFarmerLabel,
+      catalogWithLivePrices,
+      district,
+      fillPercent,
+      lang,
+      liveWeather,
+      totalPoolQtl,
+      weather,
+    ]
+  );
+
+  useEffect(() => {
+    setAiMessages((prev) => {
+      if (prev.length === 0) return prev;
+      return prev.map((msg) => {
+        if (msg.role === "assistant" && msg.sourceQuery) {
+          return {
+            ...msg,
+            text: generateConversationalReply(msg.sourceQuery, lang),
+          };
+        }
+        return msg;
+      });
+    });
+  }, [lang, generateConversationalReply]);
+
+  const submitAiQuestion = async (questionText: string) => {
+    const cleanQ = questionText.trim();
+    if (!cleanQ) return;
+
+    const userMsg: AiMessageItem = {
+      id: `u-${Date.now()}`,
+      role: "user",
+      text: cleanQ,
+    };
+    setAiMessages((prev) => [...prev, userMsg]);
+    setAiInput("");
+    setAiLoading(true);
 
     try {
-      const formData = new FormData();
-      formData.append("file", file);
-      formData.append("lang", lang);
-
-      const res = await fetch(`${API_BASE_URL}/scan-crop`, {
+      const res = await fetch(`${API_BASE}/ai-assistant`, {
         method: "POST",
-        body: formData,
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          message: cleanQ,
+          district: district.id,
+          crop: produce ? produce.name : "",
+          lang,
+        }),
       });
 
       if (res.ok) {
         const data = await res.json();
-        if (data?.crop_key) {
-          setScanDiagnosis({
-            key: data.crop_key as ScanDiagnosisKey,
-            confidence: data.confidence || "94.5%",
-          });
-          setScanAnalyzing(false);
+        const replyText = String(data.reply ?? "").trim();
+        if (replyText) {
+          const msgId = `a-${Date.now()}`;
+          setAiMessages((prev) => [
+            ...prev,
+            {
+              id: msgId,
+              role: "assistant",
+              text: replyText,
+              sourceQuery: cleanQ,
+            },
+          ]);
+          if (aiAutoSpeak) {
+            speakTextOnDemand(replyText, msgId);
+          }
+          setAiLoading(false);
           return;
         }
       }
     } catch {
-      // Fall back to client-side RGB & feature inspection
+      // Fall back to conversational local assistant when backend is offline
     }
 
-    const localResult = await analyzeUploadedCropImage(file);
-    setScanDiagnosis(localResult);
-    setScanAnalyzing(false);
+    const conversationalReply = generateConversationalReply(cleanQ, lang);
+    const msgId = `a-${Date.now()}`;
+    setAiMessages((prev) => [
+      ...prev,
+      {
+        id: msgId,
+        role: "assistant",
+        text: conversationalReply,
+        sourceQuery: cleanQ,
+      },
+    ]);
+    if (aiAutoSpeak) {
+      speakTextOnDemand(conversationalReply, msgId);
+    }
+    setAiLoading(false);
   };
 
-  if (!mounted) {
-    return (
-      <div className="relative min-h-screen overflow-hidden bg-emerald-950">
-        <img
-          src="/farm-bg.jpg"
-          alt=""
-          className="fixed inset-0 h-full w-full object-cover z-0 pointer-events-none"
-        />
-      </div>
-    );
-  }
+  const startVoiceRecognition = () => {
+    if (typeof window === "undefined") return;
+    stopSpeech();
+    const SpeechRec =
+      (
+        window as unknown as {
+          SpeechRecognition?: new () => {
+            lang: string;
+            interimResults: boolean;
+            onresult: (e: {
+              results: ArrayLike<ArrayLike<{ transcript: string }>>;
+            }) => void;
+            onerror: () => void;
+            onend: () => void;
+            start: () => void;
+          };
+          webkitSpeechRecognition?: new () => {
+            lang: string;
+            interimResults: boolean;
+            onresult: (e: {
+              results: ArrayLike<ArrayLike<{ transcript: string }>>;
+            }) => void;
+            onerror: () => void;
+            onend: () => void;
+            start: () => void;
+          };
+        }
+      ).SpeechRecognition ||
+      (
+        window as unknown as {
+          webkitSpeechRecognition?: new () => {
+            lang: string;
+            interimResults: boolean;
+            onresult: (e: {
+              results: ArrayLike<ArrayLike<{ transcript: string }>>;
+            }) => void;
+            onerror: () => void;
+            onend: () => void;
+            start: () => void;
+          };
+        }
+      ).webkitSpeechRecognition;
 
-  // AUTH GATE: Require Sign In, Farmer Sign Up, or Password Reset before opening the main app
-  if (!currentFarmer) {
-    return (
-      <div className="relative min-h-screen text-slate-900 p-4 md:p-6 flex items-center justify-center overflow-x-hidden">
-        <img
-          src="/farm-bg.jpg"
-          alt=""
-          className="fixed inset-0 h-full w-full object-cover z-0 pointer-events-none"
-        />
-        <div className="fixed inset-0 bg-emerald-950/35 z-0 pointer-events-none" />
+    if (!SpeechRec) {
+      setAiInput(t.aiPrompt1);
+      return;
+    }
 
-        <div className="relative z-10 w-full max-w-lg bg-white/95 backdrop-blur rounded-2xl p-6 md:p-7 shadow-lg border border-emerald-200 space-y-5">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-3">
-              <span className="h-10 w-10 rounded-full bg-emerald-700 text-white flex items-center justify-center font-bold text-base">
-                K
-              </span>
-              <div>
-                <h1 className="font-bold text-xl text-slate-900 leading-tight">KrishiSetu</h1>
-                <p className="text-xs text-slate-500">FasalPool • Odisha Farmer Hub</p>
-              </div>
-            </div>
+    const recognition = new SpeechRec();
+    recognition.lang =
+      lang === "hi" ? "hi-IN" : lang === "or" ? "or-IN" : "en-IN";
+    recognition.interimResults = false;
 
-            <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-full text-xs font-semibold">
-              {(
-                [
-                  { code: "en", label: "EN" },
-                  { code: "or", label: "ଓଡ଼ିଆ" },
-                  { code: "hi", label: "हिन्दी" },
-                ] as const
-              ).map((l) => (
-                <button
-                  key={l.code}
-                  type="button"
-                  onClick={() => setLang(l.code)}
-                  className={`px-3 py-1 rounded-full transition ${
-                    lang === l.code ? "bg-emerald-700 text-white" : "text-slate-700 hover:bg-white"
-                  }`}
-                >
-                  {l.label}
-                </button>
-              ))}
-            </div>
-          </div>
+    setAiListening(true);
+    recognition.onresult = (event) => {
+      const spoken = event.results?.[0]?.[0]?.transcript ?? "";
+      setAiListening(false);
+      if (spoken.trim()) {
+        submitAiQuestion(spoken);
+      }
+    };
+    recognition.onerror = () => setAiListening(false);
+    recognition.onend = () => setAiListening(false);
+    recognition.start();
+  };
 
-          <div className="border-t border-slate-100 pt-4 space-y-1">
-            <h2 className="font-bold text-base text-slate-900">
-              {authMode === "forgot" ? t.resetPasswordTitle : t.farmerAccountTitle}
-            </h2>
-            <p className="text-xs text-slate-500">
-              {authMode === "forgot" ? t.resetPasswordSub : t.farmerAccountSub}
-            </p>
-          </div>
+  const handleAddFarmer = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const weight = Math.max(50, Number(lotKg) || 450);
+    const dist = Math.max(0.5, Number(distanceInput) || 4.2);
+    const cleanName = farmerName.trim() || "Subash Nayak";
+    const cleanVillage =
+      villageBlock.trim() || `${district.nameEn.split("•")[0].trim()} Block`;
+    const cleanPhone = phoneInput.trim() || "94381-60422";
 
-          {authMode !== "forgot" && (
-            <div className="grid grid-cols-2 gap-2 bg-slate-100 p-1 rounded-xl text-xs font-semibold">
-              <button
-                type="button"
-                onClick={() => switchAuthMode("signin")}
-                className={`py-2 rounded-lg transition ${
-                  authMode === "signin"
-                    ? "bg-emerald-700 text-white shadow-xs"
-                    : "text-slate-700 hover:bg-white/70"
-                }`}
-              >
-                {t.signInBtn}
-              </button>
-              <button
-                type="button"
-                onClick={() => switchAuthMode("signup")}
-                className={`py-2 rounded-lg transition ${
-                  authMode === "signup"
-                    ? "bg-emerald-700 text-white shadow-xs"
-                    : "text-slate-700 hover:bg-white/70"
-                }`}
-              >
-                {t.signUpBtn}
-              </button>
-            </div>
-          )}
+    const optimisticMember: PoolMember = {
+      id: `m-${Date.now()}`,
+      name: cleanName,
+      cluster: cleanVillage,
+      distanceKm: dist,
+      phone: cleanPhone,
+      weightKg: weight,
+    };
 
-          {authError && (
-            <div className="bg-rose-50 border border-rose-200 text-rose-700 text-xs font-medium rounded-xl px-3.5 py-2.5">
-              {authError}
-            </div>
-          )}
+    setMembers((prev) => [optimisticMember, ...prev]);
+    setFarmerName("");
+    setVillageBlock("");
+    setPhoneInput("");
 
-          {authSuccess && (
-            <div className="bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-medium rounded-xl px-3.5 py-2.5">
-              {authSuccess}
-            </div>
-          )}
+    try {
+      await fetch(`${API_BASE}/pool/farmers`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          district: district.id,
+          crop: produce ? produce.name : "Mixed Produce",
+          name: cleanName,
+          cluster: cleanVillage,
+          distance_km: dist,
+          phone: cleanPhone,
+          weight_kg: weight,
+        }),
+      });
+      await loadPooledFarmers(district.id);
+    } catch {
+      // Optimistic state already updated
+    }
+  };
 
-          {authMode === "forgot" ? (
-            <form
-              onSubmit={otpSent ? handleConfirmResetPassword : handleRequestPasswordOtp}
-              className="space-y-3"
-            >
-              <input
-                type="tel"
-                inputMode="numeric"
-                placeholder={t.mobileLabel}
-                value={authMobile}
-                onChange={(e) => setAuthMobile(e.target.value)}
-                disabled={otpSent}
-                className="w-full border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm bg-white disabled:bg-slate-100"
-                required
-              />
+  const handleDeleteFarmer = async (farmerId: string) => {
+    setMembers((prev) => prev.filter((m) => m.id !== farmerId));
+    try {
+      await fetch(`${API_BASE}/pool/farmers/${encodeURIComponent(farmerId)}`, {
+        method: "DELETE",
+      });
+    } catch {
+      // Ignore if offline
+    }
+  };
 
-              {otpSent && (
-                <>
-                  <input
-                    type="text"
-                    inputMode="numeric"
-                    maxLength={6}
-                    placeholder={t.otpPlaceholder}
-                    value={resetOtpInput}
-                    onChange={(e) => setResetOtpInput(e.target.value)}
-                    className="w-full border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm bg-white"
-                    required
-                  />
-                  <div className="relative">
-                    <input
-                      type={showNewPassword ? "text" : "password"}
-                      placeholder={t.newPasswordPlaceholder}
-                      value={newPasswordInput}
-                      onChange={(e) => setNewPasswordInput(e.target.value)}
-                      className="w-full border border-slate-200 rounded-xl pl-3.5 pr-16 py-2.5 text-sm bg-white"
-                      required
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setShowNewPassword((prev) => !prev)}
-                      aria-label={showNewPassword ? t.hidePasswordBtn : t.showPasswordBtn}
-                      className="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-semibold text-emerald-700 hover:text-emerald-900"
-                    >
-                      {showNewPassword ? t.hidePasswordBtn : t.showPasswordBtn}
-                    </button>
-                  </div>
-                  <div className="relative">
-                    <input
-                      type={showConfirmPassword ? "text" : "password"}
-                      placeholder={t.confirmNewPasswordPlaceholder}
-                      value={confirmPasswordInput}
-                      onChange={(e) => setConfirmPasswordInput(e.target.value)}
-                      className="w-full border border-slate-200 rounded-xl pl-3.5 pr-16 py-2.5 text-sm bg-white"
-                      required
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setShowConfirmPassword((prev) => !prev)}
-                      aria-label={showConfirmPassword ? t.hidePasswordBtn : t.showPasswordBtn}
-                      className="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-semibold text-emerald-700 hover:text-emerald-900"
-                    >
-                      {showConfirmPassword ? t.hidePasswordBtn : t.showPasswordBtn}
-                    </button>
-                  </div>
-                </>
-              )}
+  const handleImageChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0] ?? null;
+    if (!file) return;
+    applySelectedImage(file);
+  };
 
-              <button
-                type="submit"
-                disabled={authLoading}
-                className="w-full bg-emerald-700 hover:bg-emerald-800 disabled:opacity-60 text-white font-semibold text-sm py-3 rounded-xl transition"
-              >
-                {otpSent ? t.resetPasswordBtn : t.sendOtpBtn}
-              </button>
+  const handleDropImage = (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    setIsDraggingOver(false);
+    const file = e.dataTransfer.files?.[0] ?? null;
+    if (!file) return;
+    applySelectedImage(file);
+  };
 
-              <div className="flex items-center justify-between pt-1 text-xs">
-                <button
-                  type="button"
-                  onClick={() => switchAuthMode("signin")}
-                  className="font-semibold text-emerald-700 hover:underline"
-                >
-                  ← {t.backToSignIn}
-                </button>
-                {otpSent && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setOtpSent(false);
-                      setAuthError(null);
-                      setAuthSuccess(null);
-                    }}
-                    className="text-slate-500 hover:text-slate-800"
-                  >
-                    Change mobile
-                  </button>
-                )}
-              </div>
-            </form>
-          ) : (
-            <form onSubmit={handleAuthSubmit} className="space-y-3">
-              {authMode === "signup" && (
-                <>
-                  <input
-                    type="text"
-                    placeholder={t.fullNameLabel}
-                    value={authFullName}
-                    onChange={(e) => setAuthFullName(e.target.value)}
-                    className="w-full border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm bg-white"
-                    required
-                  />
-                  <select
-                    value={selectedDistrict}
-                    onChange={(e) => setSelectedDistrict(e.target.value)}
-                    className="w-full border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm bg-white"
-                  >
-                    {ODISHA_DISTRICTS.map((dist) => (
-                      <option key={dist.value} value={dist.value}>
-                        {t.districtPrefix}: {dist.label[lang]}
-                      </option>
-                    ))}
-                  </select>
-                  <input
-                    type="text"
-                    placeholder={`${t.villagePlaceholder} (${districtShortLabel} ${t.hubLabel})`}
-                    value={authVillage}
-                    onChange={(e) => setAuthVillage(e.target.value)}
-                    className="w-full border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm bg-white"
-                  />
-                </>
-              )}
+  const runDiseaseScan = async () => {
+    if (!uploadedFile) return;
+    setScanning(true);
+    setScanError(null);
+    setScanResult(null);
 
-              <input
-                type="tel"
-                inputMode="numeric"
-                placeholder={t.mobileLabel}
-                value={authMobile}
-                onChange={(e) => setAuthMobile(e.target.value)}
-                className="w-full border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm bg-white"
-                required
-              />
-              <div className="relative">
-                <input
-                  type={showAuthPassword ? "text" : "password"}
-                  placeholder={t.passwordLabel}
-                  value={authPassword}
-                  onChange={(e) => setAuthPassword(e.target.value)}
-                  className="w-full border border-slate-200 rounded-xl pl-3.5 pr-16 py-2.5 text-sm bg-white"
-                  required
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowAuthPassword((prev) => !prev)}
-                  aria-label={showAuthPassword ? t.hidePasswordBtn : t.showPasswordBtn}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-semibold text-emerald-700 hover:text-emerald-900"
-                >
-                  {showAuthPassword ? t.hidePasswordBtn : t.showPasswordBtn}
-                </button>
-              </div>
+    try {
+      const formData = new FormData();
+      formData.append("file", uploadedFile);
+      if (scanCropName.trim()) {
+        formData.append("crop", scanCropName.trim());
+      }
+      formData.append("district", district.id);
+      formData.append("lang", lang);
 
-              {authMode === "signin" && (
-                <div className="flex justify-end">
-                  <button
-                    type="button"
-                    onClick={() => switchAuthMode("forgot")}
-                    className="text-xs font-semibold text-emerald-700 hover:text-emerald-800 hover:underline"
-                  >
-                    {t.forgotPasswordLink}
-                  </button>
-                </div>
-              )}
+      const res = await fetch(`${API_BASE}/detect-disease`, {
+        method: "POST",
+        body: formData,
+      });
 
-              <button
-                type="submit"
-                disabled={authLoading}
-                className="w-full bg-emerald-700 hover:bg-emerald-800 disabled:opacity-60 text-white font-semibold text-sm py-3 rounded-xl transition"
-              >
-                {authMode === "signup" ? t.createFarmerBtn : t.loginFarmerBtn}
-              </button>
-            </form>
-          )}
-        </div>
-      </div>
-    );
-  }
+      if (!res.ok) {
+        const errText = await res.text();
+        setScanError(
+          `Backend error (${res.status}): ${
+            errText || "Could not analyze image."
+          }`
+        );
+        return;
+      }
+
+      const data = await res.json();
+
+      if (data.is_plant === false) {
+        setScanError(String(data.subject || t.notPlantFallback));
+        return;
+      }
+
+      setScanResult({
+        subject: String(data.subject ?? data.picture_of ?? "Uploaded image"),
+        disease: String(
+          data.disease ?? data.label ?? data.prediction ?? "Unknown"
+        ),
+        confidence: String(data.confidence ?? "N/A"),
+        severity: String(data.severity ?? "Unknown"),
+        causesAndSpread: String(
+          data.causes ?? data.how_it_causes ?? data.spread ?? "—"
+        ),
+        preventionSteps: String(
+          data.prevention ?? data.how_to_prevent ?? "—"
+        ),
+        medicines: String(
+          data.medicines ?? data.remedy ?? data.treatment ?? "—"
+        ),
+      });
+    } catch {
+      setScanError(t.scanBackendError);
+    } finally {
+      setScanning(false);
+    }
+  };
+
+  const getDistrictLabel = (d: OdishaDistrictItem) => {
+    if (lang === "or") return d.nameOr;
+    if (lang === "hi") return d.nameHi;
+    return d.nameEn;
+  };
+
+  const getProduceLabel = (p: ProduceCatalogItem) => {
+    if (lang === "or") return `${p.nameOr} (${p.name})`;
+    if (lang === "hi") return `${p.nameHi} (${p.name})`;
+    return p.name;
+  };
+
+  const getCategoryLabel = (cat: ProduceCatalogItem["category"]) => {
+    if (cat === "Vegetable") return t.vegetables;
+    if (cat === "Fruit") return t.fruits;
+    return t.crops;
+  };
+
+  const skyLabel =
+    weather === "rain"
+      ? t.skyRain
+      : weather === "cloudy"
+      ? t.skyCloudy
+      : t.skyClear;
 
   return (
-    <div className="relative min-h-screen text-slate-900 p-4 md:p-6 overflow-x-hidden">
+    <div className="relative min-h-screen w-full overflow-x-hidden bg-emerald-950 text-slate-900">
       <img
         src="/farm-bg.jpg"
-        alt=""
-        className="fixed inset-0 h-full w-full object-cover z-0 pointer-events-none"
+        alt="KrishiSetu farm background"
+        style={{
+          filter: "none",
+          backdropFilter: "none",
+          WebkitBackdropFilter: "none",
+        }}
+        className="pointer-events-none fixed inset-0 z-0 h-full w-full object-cover"
       />
-      <div className="fixed inset-0 bg-emerald-950/20 z-0 pointer-events-none" />
+      <WeatherSkyAnimation period={period} weather={weather} />
 
-      <div className="relative z-10 max-w-6xl mx-auto space-y-4">
-        {/* TOP HEADER BAR */}
-        <header className="bg-white/90 backdrop-blur rounded-2xl p-4 shadow-sm flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <span className="h-9 w-9 rounded-full bg-emerald-700 text-white flex items-center justify-center font-bold">
-              K
-            </span>
-            <div>
-              <span className="font-bold text-lg text-slate-900">KrishiSetu</span>{" "}
-              <span className="text-sm text-slate-500">FasalPool</span>
+      <main className="relative z-10 mx-auto max-w-6xl px-4 py-5 sm:px-6">
+        <header className="flex flex-wrap items-center justify-between gap-3 rounded-full bg-white/90 px-4 py-2.5 shadow-md backdrop-blur-md">
+          <div className="flex items-center gap-2.5">
+            <div className="flex h-9 w-9 items-center justify-center rounded-full bg-emerald-700 font-bold text-white">
+              🌱
+            </div>
+            <div className="flex items-baseline gap-2">
+              <span className="text-lg font-extrabold tracking-tight text-slate-900">
+                {t.brandTitle}
+              </span>
+              <span className="text-slate-300">|</span>
+              <span className="text-base font-bold text-emerald-700">
+                {t.brandSub}
+              </span>
             </div>
           </div>
 
-          {/* Language Switcher */}
-          <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-full text-xs font-semibold">
+          <div className="flex items-center gap-1 rounded-full bg-slate-100 p-1">
             {(
               [
                 { code: "en", label: "EN" },
                 { code: "or", label: "ଓଡ଼ିଆ" },
                 { code: "hi", label: "हिन्दी" },
               ] as const
-            ).map((l) => (
+            ).map((item) => (
               <button
-                key={l.code}
+                key={item.code}
                 type="button"
-                onClick={() => setLang(l.code)}
-                className={`px-3 py-1 rounded-full transition ${
-                  lang === l.code ? "bg-emerald-700 text-white" : "text-slate-700 hover:bg-white"
+                onClick={() => {
+                  stopSpeech();
+                  setLang(item.code);
+                }}
+                className={`rounded-full px-3 py-1 text-xs font-bold transition ${
+                  lang === item.code
+                    ? "bg-emerald-700 text-white shadow-sm"
+                    : "text-slate-700 hover:bg-white"
                 }`}
               >
-                {l.label}
+                {item.label}
               </button>
             ))}
           </div>
 
-          {/* All 30 Odisha Districts + Signed-In Farmer */}
-          <div className="flex flex-wrap items-center gap-2">
-            <select
-              value={selectedDistrict}
-              onChange={(e) => setSelectedDistrict(e.target.value)}
-              className="border border-slate-200 rounded-full px-4 py-1.5 text-sm font-medium bg-white"
-            >
-              {ODISHA_DISTRICTS.map((dist) => (
-                <option key={dist.value} value={dist.value}>
-                  {t.districtPrefix}: {dist.label[lang]}
-                </option>
-              ))}
-            </select>
+          <select
+            value={selectedDistrictId}
+            onChange={(e) => {
+              setSelectedDistrictId(e.target.value);
+              setUseGpsLocation(false);
+            }}
+            aria-label="Select Odisha District"
+            className="max-w-xs truncate rounded-full border border-slate-200 bg-white px-4 py-1.5 text-sm font-bold text-slate-900 shadow-sm outline-none focus:border-emerald-600"
+          >
+            {ODISHA_DISTRICTS.map((d) => (
+              <option key={d.id} value={d.id}>
+                {t.districtPrefix}: {getDistrictLabel(d)}
+              </option>
+            ))}
+          </select>
 
-            <div className="flex items-center gap-2 bg-emerald-50 border border-emerald-200 rounded-full px-3 py-1 text-xs font-semibold text-emerald-900">
-              <span>{currentFarmer.full_name}</span>
-              <button
-                type="button"
-                onClick={handleSignOut}
-                className="bg-white border border-slate-200 hover:bg-slate-100 text-slate-700 px-2.5 py-1 rounded-full transition"
-              >
-                {t.signOutBtn}
-              </button>
-            </div>
-          </div>
+          <button
+            type="button"
+            onClick={() => setUseGpsLocation(true)}
+            title={
+              liveWeather
+                ? `${liveWeather.locationLabel} • ${t.feelsLikeLabel} ${liveWeather.feelsLikeC}°C • ${t.humidityLabel} ${liveWeather.humidity}% • ${t.windLabel} ${liveWeather.windKmh} km/h (${liveWeather.updatedAt})`
+                : "Click to detect exact GPS weather"
+            }
+            className="rounded-full border border-amber-200 bg-white px-4 py-1.5 text-xs font-bold text-slate-800 shadow-sm hover:bg-amber-50"
+          >
+            {weather === "rain" ? "🌧️" : weather === "cloudy" ? "⛅" : "☀️"}{" "}
+            {liveWeather ? `${liveWeather.tempC}°C` : "21°C"} • {skyLabel} •{" "}
+            {liveWeather
+              ? `${t.humidityLabel} ${liveWeather.humidity}% • ${
+                  liveWeather.spraySafe ? t.spraySafe : t.sprayCaution
+                }`
+              : t.spraySafe}{" "}
+            ({useGpsLocation ? t.gpsLive : district.hub})
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              if (voiceActive) {
+                stopSpeech();
+              }
+              setVoiceActive((v) => !v);
+            }}
+            className={`rounded-full px-4 py-1.5 text-xs font-bold shadow-sm transition ${
+              voiceActive
+                ? "bg-emerald-700 text-white"
+                : "border border-slate-200 bg-white text-slate-900 hover:bg-slate-50"
+            }`}
+          >
+            💬 {voiceActive ? t.voiceActive : t.voiceIdle}
+          </button>
         </header>
 
-        {/* PRIMARY SECTION NAVIGATION TABS */}
-        <nav className="flex flex-wrap gap-2">
+        {voiceActive && (
+          <section className="relative z-50 mt-4 rounded-3xl border border-emerald-200 bg-white/95 p-5 shadow-xl backdrop-blur-md">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <span className="flex h-8 w-8 items-center justify-center rounded-full bg-emerald-700 text-sm text-white">
+                  🤖
+                </span>
+                <div>
+                  <h2 className="text-sm font-extrabold text-slate-900">
+                    {t.aiPanelTitle}
+                  </h2>
+                  <p className="text-[11px] text-slate-500">
+                    {district.hub} •{" "}
+                    {produce ? getProduceLabel(produce) : t.selectProduceHint}
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    stopSpeech();
+                    setAiAutoSpeak((s) => !s);
+                  }}
+                  className={`rounded-full border px-3 py-1 text-xs font-bold transition ${
+                    aiAutoSpeak
+                      ? "border-emerald-600 bg-emerald-50 text-emerald-900"
+                      : "border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100"
+                  }`}
+                >
+                  {aiAutoSpeak ? `🔊 ${t.aiAutoSpeakOn}` : `🔇 ${t.aiAutoSpeakOff}`}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    stopSpeech();
+                    setVoiceActive(false);
+                  }}
+                  aria-label="Close AI Assistant"
+                  className="rounded-full px-2.5 py-1 text-xs font-bold text-slate-500 hover:bg-slate-100"
+                >
+                  ✕
+                </button>
+              </div>
+            </div>
+
+            <div className="mt-3 max-h-56 space-y-2.5 overflow-y-auto rounded-2xl bg-slate-50 p-3 text-xs">
+              <div className="flex items-start justify-between gap-2 rounded-xl bg-emerald-50 p-3 font-medium text-emerald-950">
+                <span>{t.aiWelcome}</span>
+                <button
+                  type="button"
+                  onClick={() => speakTextOnDemand(t.aiWelcome, "welcome")}
+                  className="shrink-0 rounded-full border border-emerald-200 bg-white px-2.5 py-0.5 text-[11px] font-bold text-emerald-800 hover:bg-emerald-100"
+                >
+                  {speakingMsgId === "welcome"
+                    ? `⏹ ${t.aiStopBtn}`
+                    : `🔊 ${t.aiListenBtn}`}
+                </button>
+              </div>
+
+              {aiMessages.map((m) => (
+                <div
+                  key={m.id}
+                  className={`flex items-start justify-between gap-2 rounded-xl p-3 ${
+                    m.role === "user"
+                      ? "ml-10 bg-slate-900 font-semibold text-white"
+                      : "mr-6 bg-white font-medium text-slate-800 shadow-sm"
+                  }`}
+                >
+                  <span className="leading-relaxed">{m.text}</span>
+                  {m.role === "assistant" && (
+                    <button
+                      type="button"
+                      onClick={() => speakTextOnDemand(m.text, m.id)}
+                      className="shrink-0 rounded-full border border-slate-200 bg-slate-50 px-2.5 py-0.5 text-[11px] font-bold text-slate-700 hover:bg-emerald-50 hover:text-emerald-800"
+                    >
+                      {speakingMsgId === m.id
+                        ? `⏹ ${t.aiStopBtn}`
+                        : `🔊 ${t.aiListenBtn}`}
+                    </button>
+                  )}
+                </div>
+              ))}
+
+              {aiLoading && (
+                <div className="mr-8 rounded-xl bg-white p-2.5 text-slate-500 shadow-sm">
+                  Thinking...
+                </div>
+              )}
+            </div>
+
+            <div className="mt-2.5 flex flex-wrap gap-1.5">
+              {[t.aiPrompt1, t.aiPrompt2, t.aiPrompt3].map((promptText) => (
+                <button
+                  key={promptText}
+                  type="button"
+                  onClick={() => submitAiQuestion(promptText)}
+                  className="rounded-full border border-emerald-200 bg-emerald-50/70 px-3 py-1 text-[11px] font-bold text-emerald-900 hover:bg-emerald-100"
+                >
+                  {promptText}
+                </button>
+              ))}
+            </div>
+
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                submitAiQuestion(aiInput);
+              }}
+              className="mt-3 flex flex-wrap items-center gap-2"
+            >
+              <button
+                type="button"
+                onClick={startVoiceRecognition}
+                className={`rounded-xl px-4 py-2 text-xs font-extrabold transition ${
+                  aiListening
+                    ? "bg-rose-600 text-white"
+                    : "border border-emerald-700 bg-emerald-50 text-emerald-900 hover:bg-emerald-100"
+                }`}
+              >
+                🎙️ {aiListening ? t.aiMicListening : t.aiMicStart}
+              </button>
+              <input
+                type="text"
+                value={aiInput}
+                onChange={(e) => setAiInput(e.target.value)}
+                placeholder={t.aiPanelPlaceholder}
+                className="min-w-[200px] flex-1 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-xs font-medium outline-none focus:border-emerald-600 focus:bg-white"
+              />
+              <button
+                type="submit"
+                disabled={aiLoading || !aiInput.trim()}
+                className="rounded-xl bg-emerald-700 px-4 py-2 text-xs font-extrabold text-white hover:bg-emerald-800 disabled:opacity-50"
+              >
+                {t.aiSendBtn}
+              </button>
+            </form>
+          </section>
+        )}
+
+        <nav className="mt-4 flex flex-wrap items-center gap-2 rounded-2xl bg-white/90 p-2 shadow-sm backdrop-blur-md">
           <button
             type="button"
-            onClick={() => setActiveTab("pooling")}
-            className={`px-4 py-2 rounded-full text-sm font-semibold transition shadow-sm ${
+            onClick={() => {
+              stopCameraStream();
+              setActiveTab("pooling");
+            }}
+            className={`rounded-xl px-4 py-2 text-xs font-extrabold transition ${
               activeTab === "pooling"
-                ? "bg-emerald-700 text-white"
-                : "bg-white/90 text-slate-700 hover:bg-white"
+                ? "bg-emerald-700 text-white shadow-sm"
+                : "text-slate-700 hover:bg-slate-100"
             }`}
           >
-            {t.tabPooling}
+            🚜 {t.tabPooling}
           </button>
-
           <button
             type="button"
-            onClick={() => setActiveTab("produce")}
-            className={`px-4 py-2 rounded-full text-sm font-semibold transition shadow-sm ${
-              activeTab === "produce"
-                ? "bg-emerald-700 text-white"
-                : "bg-white/90 text-slate-700 hover:bg-white"
+            onClick={() => {
+              stopCameraStream();
+              setActiveTab("search");
+            }}
+            className={`rounded-xl px-4 py-2 text-xs font-extrabold transition ${
+              activeTab === "search"
+                ? "bg-emerald-700 text-white shadow-sm"
+                : "text-slate-700 hover:bg-slate-100"
             }`}
           >
-            {t.tabProduce}
+            🔍 {t.tabSearch}
           </button>
-
           <button
             type="button"
-            onClick={() => setActiveTab("scan")}
-            className={`px-4 py-2 rounded-full text-sm font-semibold transition shadow-sm ${
-              activeTab === "scan"
-                ? "bg-emerald-700 text-white"
-                : "bg-white/90 text-slate-700 hover:bg-white"
+            onClick={() => setActiveTab("disease")}
+            className={`rounded-xl px-4 py-2 text-xs font-extrabold transition ${
+              activeTab === "disease"
+                ? "bg-emerald-700 text-white shadow-sm"
+                : "text-slate-700 hover:bg-slate-100"
             }`}
           >
-            {t.tabScan}
+            🍃 {t.tabDisease}
           </button>
         </nav>
 
-        {/* SECTION 1: FPO CLUSTER POOLING & NRP */}
         {activeTab === "pooling" && (
-          <main className="space-y-4">
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-              <div className="bg-white/95 rounded-2xl p-5 shadow-sm">
-                <p className="text-xs text-slate-500 font-medium">
-                  {t.netRealization} • {currentFarmer.full_name}
-                </p>
-                <div className="mt-2 flex items-baseline gap-2">
-                  <span className="text-3xl font-bold">
-                    ₹{Math.round(nrpStats.pooledNet * lotWeightQtl).toLocaleString("en-IN")}
-                  </span>
-                  <span className="text-xs font-semibold bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded-full">
-                    +₹{Math.round(nrpStats.gainPerQtl * lotWeightQtl)} {t.savedLabel}
-                  </span>
-                </div>
-                <p className="text-xs text-slate-500 mt-1">
-                  {districtShortLabel} {t.hubLabel} • {lotWeightQtl} {t.lotLabel}
-                </p>
+          <>
+            <section className="relative z-20 mt-4 grid grid-cols-1 gap-3 md:grid-cols-3">
+              <div className="flex items-center justify-between rounded-full bg-white/90 px-5 py-2.5 text-xs shadow-sm backdrop-blur-md">
+                <span className="font-bold text-emerald-800">
+                  🛡️ {t.badgeComm}
+                </span>
+                <span className="text-slate-600">{t.badgeCommSub}</span>
               </div>
-
-              <div className="bg-white/95 rounded-2xl p-5 shadow-sm">
-                <p className="text-xs text-slate-500 font-medium">
-                  {t.activeProduce} • {CATEGORY_LABELS[activeProduce.category][lang]} ({activeProduce.grade})
-                </p>
-                <select
-                  value={selectedProduceId}
-                  onChange={(e) => setSelectedProduceId(e.target.value)}
-                  className="mt-2 w-full border border-slate-200 rounded-xl px-3 py-2 text-sm font-semibold bg-white"
-                >
-                  {PRODUCE_CATALOG.map((item) => (
-                    <option key={item.id} value={item.id}>
-                      {item.name[lang]} — ₹{item.ratePerQtl}/qtl
-                    </option>
-                  ))}
-                </select>
+              <div className="flex items-center justify-between rounded-full bg-white/90 px-5 py-2.5 text-xs shadow-sm backdrop-blur-md">
+                <span className="font-bold text-amber-700">
+                  🚚 {t.badgeTruck}
+                </span>
+                <span className="text-slate-600">
+                  ₹{district.pooledFreightPerQtl}/qtl (vs ₹
+                  {district.soloFreightPerQtl}/qtl)
+                </span>
               </div>
-
-              <div className="bg-white/95 rounded-2xl p-5 shadow-sm flex items-center justify-between">
-                <div>
-                  <p className="text-xs text-slate-500 font-medium">
-                    {t.clusterPool} • {districtShortLabel} {t.hubLabel}
-                  </p>
-                  <p className="text-3xl font-bold mt-1">{totalPoolQtl.toFixed(0)} Qtl</p>
-                  <p className="text-xs text-slate-500 mt-1">
-                    {(totalPoolQtl * 100).toLocaleString("en-IN")} {t.aggregatedLabel}
-                  </p>
-                </div>
-                <div className="h-16 w-16 rounded-full border-4 border-emerald-600 flex flex-col items-center justify-center text-xs font-bold text-emerald-800">
-                  <span>{Math.min(100, Math.round((totalPoolQtl / 50) * 100))}%</span>
-                  <span className="text-[10px] font-normal">{t.volumeLabel}</span>
-                </div>
-              </div>
-            </div>
-
-            {/* NRP Waterfall */}
-            <section className="bg-white/95 rounded-2xl p-5 shadow-sm">
-              <div className="flex items-center justify-between mb-4">
-                <h2 className="font-bold text-base">{t.waterfallTitle}</h2>
-                <span className="text-xs text-slate-500">{t.perQuintal}</span>
-              </div>
-
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div className="border border-slate-200 rounded-xl p-4 space-y-2 text-sm">
-                  <div className="flex justify-between items-center font-semibold">
-                    <span>{t.traditionalMandi}</span>
-                    <span className="text-xs bg-rose-100 text-rose-700 px-2 py-0.5 rounded-full">
-                      {t.highCuts}
-                    </span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-slate-600">{t.grossRate}</span>
-                    <span className="font-semibold">₹{nrpStats.gross}</span>
-                  </div>
-                  <div className="flex justify-between text-rose-600">
-                    <span>{t.soloFreight}</span>
-                    <span>-₹{activeProduce.mandiFreightPerQtl}</span>
-                  </div>
-                  <div className="flex justify-between text-rose-600">
-                    <span>{t.mandiCess2}</span>
-                    <span>-₹{nrpStats.mandiCess}</span>
-                  </div>
-                  <div className="flex justify-between text-rose-600">
-                    <span>{t.agentComm6}</span>
-                    <span>-₹{nrpStats.agentComm}</span>
-                  </div>
-                  <div className="flex justify-between text-rose-600">
-                    <span>{t.weighmentShrinkage}</span>
-                    <span>-₹{nrpStats.shrinkage}</span>
-                  </div>
-                  <div className="pt-2 border-t flex justify-between font-bold text-base">
-                    <span>{t.netInHand}</span>
-                    <span>₹{nrpStats.mandiNet}/qtl</span>
-                  </div>
-                </div>
-
-                <div className="border-2 border-emerald-600 rounded-xl p-4 space-y-2 text-sm bg-emerald-50/30">
-                  <div className="flex justify-between items-center font-semibold">
-                    <span>{t.pooledDirect}</span>
-                    <span className="text-xs bg-amber-300 text-slate-900 font-bold px-2 py-0.5 rounded-full">
-                      +₹{nrpStats.gainPerQtl}
-                      {t.perQtlGain}
-                    </span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-slate-600">{t.institutionalOffer}</span>
-                    <span className="font-semibold">₹{nrpStats.gross}</span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-slate-600">{t.sharedFreight}</span>
-                    <span>-₹{activeProduce.pooledFreightPerQtl}</span>
-                  </div>
-                  <div className="flex justify-between text-emerald-700 font-medium">
-                    <span>{t.mandiCess}</span>
-                    <span>{t.waivedZero}</span>
-                  </div>
-                  <div className="flex justify-between text-emerald-700 font-medium">
-                    <span>{t.middlemanComm}</span>
-                    <span>{t.directZero}</span>
-                  </div>
-                  <div className="flex justify-between text-slate-600">
-                    <span>{t.crateGradingFee}</span>
-                    <span>-₹{nrpStats.crateFee}</span>
-                  </div>
-                  <div className="pt-2 border-t border-emerald-200 flex justify-between font-bold text-base text-emerald-900">
-                    <span>{t.trueNetNrp}</span>
-                    <span>₹{nrpStats.pooledNet}/qtl</span>
-                  </div>
-                </div>
+              <div className="flex items-center justify-between rounded-full bg-white/90 px-5 py-2.5 text-xs shadow-sm backdrop-blur-md">
+                <span className="font-bold text-emerald-800">
+                  💵 {t.badgePayout}
+                </span>
+                <span className="text-slate-600">{t.badgePayoutSub}</span>
               </div>
             </section>
 
-            {/* Join FPO Cluster Pool */}
-            <section className="bg-white/95 rounded-2xl p-5 shadow-sm">
-              <h2 className="font-bold text-base mb-3">
-                {t.joinPoolTitle} ({activeProduce.name[lang]})
-              </h2>
-              <form onSubmit={handleJoinPool} className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            <section className="relative z-40 mt-4 grid grid-cols-1 gap-4 md:grid-cols-3">
+              <div className="rounded-3xl bg-white/90 p-5 shadow-md backdrop-blur-md">
+                <p className="text-xs font-semibold text-slate-600">
+                  {t.netRealization} • {activeFarmerLabel}
+                </p>
+                <div className="mt-2 flex items-baseline gap-2.5">
+                  <span className="text-3xl font-extrabold text-slate-900">
+                    ₹{totalFarmerNet.toLocaleString("en-IN")}
+                  </span>
+                  <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-xs font-bold text-emerald-800">
+                    +₹{totalFarmerGain.toLocaleString("en-IN")} ({gainPct}%)
+                  </span>
+                </div>
+                <p className="mt-2 text-xs text-slate-500">
+                  {district.hub} • {farmerLotQtl.toFixed(1)} Qtl {t.lotLabel}
+                </p>
+              </div>
+
+              <div
+                ref={activeProduceBoxRef}
+                className="relative z-50 rounded-3xl bg-white/95 p-5 shadow-md backdrop-blur-md"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-xs font-semibold text-slate-600">
+                    {produce
+                      ? `${t.activeProduce} • ${getCategoryLabel(
+                          produce.category
+                        )} (${produce.grade})`
+                      : `${t.activeProduce} • ${t.selectProduceHint}`}
+                  </p>
+                  {produce && (
+                    <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-bold text-emerald-800">
+                      ₹{produce.ratePerQtl}/qtl • ₹{formatPerKg(produce.ratePerQtl)}/kg
+                    </span>
+                  )}
+                </div>
+
+                <div className="relative mt-3">
+                  <input
+                    type="text"
+                    value={activeProduceSearch}
+                    onFocus={() => setActiveProduceDropdownOpen(true)}
+                    onChange={(e) => {
+                      setActiveProduceSearch(e.target.value);
+                      setActiveProduceDropdownOpen(true);
+                      if (e.target.value.trim() === "") {
+                        setSelectedProduceId("");
+                      }
+                    }}
+                    placeholder={`🔍 ${t.activeProduceSearchPh}`}
+                    aria-label={t.activeProduce}
+                    className="w-full rounded-2xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 pr-9 text-sm font-bold text-slate-900 outline-none focus:border-emerald-600 focus:bg-white"
+                  />
+                  {activeProduceSearch ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveProduceSearch("");
+                        setSelectedProduceId("");
+                        setActiveProduceDropdownOpen(true);
+                      }}
+                      aria-label="Clear active produce search"
+                      className="absolute inset-y-0 right-2.5 flex items-center text-xs font-bold text-slate-500 hover:text-slate-800"
+                    >
+                      ✕
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setActiveProduceDropdownOpen((o) => !o)}
+                      aria-label="Browse produce list"
+                      className="absolute inset-y-0 right-2.5 flex items-center text-xs font-bold text-slate-500 hover:text-slate-800"
+                    >
+                      🔍
+                    </button>
+                  )}
+                </div>
+
+                {activeProduceDropdownOpen && (
+                  <div className="absolute left-3 right-3 top-[calc(100%-6px)] z-50 max-h-64 overflow-y-auto rounded-2xl border border-slate-200 bg-white p-1.5 shadow-2xl">
+                    {activeProduceMatches.length === 0 ? (
+                      <p className="px-3 py-2.5 text-xs text-slate-500">
+                        {t.noProduceMatch}
+                      </p>
+                    ) : (
+                      activeProduceMatches.map((item) => (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={() => {
+                            setSelectedProduceId(item.id);
+                            setActiveProduceSearch(
+                              `${getProduceLabel(item)} — ₹${item.ratePerQtl}/qtl (₹${formatPerKg(item.ratePerQtl)}/kg)`
+                            );
+                            setActiveProduceDropdownOpen(false);
+                          }}
+                          className={`flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-left text-xs transition ${
+                            item.id === selectedProduceId
+                              ? "bg-emerald-50 font-extrabold text-emerald-900"
+                              : "font-semibold text-slate-800 hover:bg-slate-100"
+                          }`}
+                        >
+                          <span className="truncate">
+                            {getProduceLabel(item)}
+                          </span>
+                          <span className="shrink-0 text-[11px] font-bold text-emerald-700">
+                            {getCategoryLabel(item.category)} • ₹{item.ratePerQtl}/qtl (₹{formatPerKg(item.ratePerQtl)}/kg)
+                          </span>
+                        </button>
+                      ))
+                    )}
+                  </div>
+                )}
+              </div>
+
+              <div className="flex items-center justify-between rounded-3xl bg-white/90 p-5 shadow-md backdrop-blur-md">
+                <div>
+                  <p className="text-xs font-semibold text-slate-600">
+                    {t.clusterPool} • {district.hub}
+                  </p>
+                  <p className="mt-2 text-3xl font-extrabold text-slate-900">
+                    {totalPoolQtl} Qtl
+                  </p>
+                  <p className="mt-1 text-xs text-slate-500">
+                    {totalPoolKg.toLocaleString("en-IN")} kg {t.aggregatedLabel}
+                  </p>
+                </div>
+                <div className="flex h-20 w-20 flex-col items-center justify-center rounded-full border-4 border-emerald-600 bg-emerald-50 text-center">
+                  <span className="text-base font-extrabold text-emerald-900">
+                    {fillPercent}%
+                  </span>
+                  <span className="text-[10px] font-semibold text-emerald-700">
+                    {t.volumeLabel}
+                  </span>
+                </div>
+              </div>
+            </section>
+          </>
+        )}
+
+        {activeTab === "search" && (
+          <section className="mt-5 rounded-3xl bg-white/95 p-6 shadow-md backdrop-blur-md">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-base font-extrabold text-slate-900">
+                  🔍 {t.searchTitle}
+                </h2>
+                {pricesSyncedAt && (
+                  <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-bold text-emerald-800">
+                    {t.liveMandiSync} • {pricesSyncedAt}
+                  </span>
+                )}
+              </div>
+              <span className="text-xs font-semibold text-emerald-700">
+                {t.districtPrefix}: {getDistrictLabel(district)}
+              </span>
+            </div>
+
+            <div className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-4">
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder={t.searchPlaceholder}
+                className="rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-xs font-medium outline-none focus:border-emerald-600 md:col-span-2"
+              />
+              <select
+                value={categoryFilter}
+                onChange={(e) =>
+                  setCategoryFilter(
+                    e.target.value as "All" | "Vegetable" | "Fruit" | "Crop"
+                  )
+                }
+                className="rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-xs font-bold outline-none focus:border-emerald-600"
+              >
+                <option value="All">{t.allCategories}</option>
+                <option value="Vegetable">{t.vegetables}</option>
+                <option value="Fruit">{t.fruits}</option>
+                <option value="Crop">{t.crops}</option>
+              </select>
+              <input
+                type="number"
+                step="0.1"
+                min="0"
+                value={lotWeightInput}
+                onChange={(e) => setLotWeightInput(e.target.value)}
+                placeholder={t.lotWeightQtlPh}
+                aria-label={t.lotWeightQtlPh}
+                className="rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-xs font-bold text-slate-900 outline-none focus:border-emerald-600"
+              />
+            </div>
+
+            <div className="mt-4 rounded-2xl bg-emerald-50/80 p-4 text-xs">
+              <p className="font-extrabold text-emerald-950">
+                {t.weightLookupTitle}:{" "}
+                {produce ? getProduceLabel(produce) : t.selectProduceHint} (
+                {effectiveWeightQtl} Qtl / {weightSearchKg} kg)
+              </p>
+              <p className="mt-1 text-slate-700">
+                {t.estPooledPayout}:{" "}
+                <strong className="text-emerald-800">
+                  ₹{weightSearchPooledValue.toLocaleString("en-IN")}
+                </strong>
+                {produce
+                  ? ` (₹${pooledTrueNrp}/qtl • ₹${formatPerKg(pooledTrueNrp)}/kg)`
+                  : ""}{" "}
+                • {t.extraGainVsApmc}:{" "}
+                <strong className="text-emerald-800">
+                  +₹{weightSearchGain.toLocaleString("en-IN")}
+                </strong>
+              </p>
+            </div>
+
+            <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+              {filteredProduce.map((item) => {
+                const itemEstValue = Math.round(
+                  item.ratePerQtl * effectiveWeightQtl
+                );
+                const liveMeta = livePrices[item.id];
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => {
+                      setSelectedProduceId(item.id);
+                      setActiveProduceSearch(
+                        `${getProduceLabel(item)} — ₹${item.ratePerQtl}/qtl (₹${formatPerKg(item.ratePerQtl)}/kg)`
+                      );
+                      setActiveTab("pooling");
+                    }}
+                    className={`rounded-2xl border p-4 text-left transition ${
+                      item.id === selectedProduceId
+                        ? "border-emerald-600 bg-emerald-50/60"
+                        : "border-slate-200 bg-white hover:border-emerald-400"
+                    }`}
+                  >
+                    <div className="flex items-center justify-between text-[11px] font-bold">
+                      <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-slate-700">
+                        {getCategoryLabel(item.category)}
+                      </span>
+                      <span className="text-emerald-700">
+                        {liveMeta ? "Live" : item.demandTrend}
+                      </span>
+                    </div>
+                    <p className="mt-2 text-sm font-extrabold text-slate-900">
+                      {getProduceLabel(item)}
+                    </p>
+                    <p className="mt-1 text-xs font-bold text-emerald-800">
+                      ₹{item.ratePerQtl}/qtl • ₹{formatPerKg(item.ratePerQtl)}/kg • {item.grade}
+                    </p>
+                    <p className="mt-1 text-xs text-slate-600">
+                      {effectiveWeightQtl} Qtl ({weightSearchKg} kg) {t.estValueLabel}:{" "}
+                      <strong>₹{itemEstValue.toLocaleString("en-IN")}</strong>
+                    </p>
+                    {liveMeta?.market && (
+                      <p className="mt-1 text-[10px] text-slate-500">
+                        📍 {liveMeta.market}
+                        {liveMeta.arrivalDate ? ` • ${liveMeta.arrivalDate}` : ""}
+                      </p>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+        )}
+
+        {activeTab === "disease" && (
+          <section className="mt-5 rounded-3xl bg-white/95 p-6 shadow-md backdrop-blur-md">
+            <h2 className="text-base font-extrabold text-slate-900">
+              🍃 {t.diseaseTitle}
+            </h2>
+            <p className="mt-1 text-xs text-slate-600">{t.diseaseDesc}</p>
+
+            <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-2">
+              <div className="space-y-3">
                 <input
                   type="text"
-                  placeholder={t.farmerNamePlaceholder}
-                  value={farmerName}
-                  onChange={(e) => setFarmerName(e.target.value)}
-                  className="border border-slate-200 rounded-xl px-3.5 py-2 text-sm"
-                  required
+                  value={scanCropName}
+                  onChange={(e) => setScanCropName(e.target.value)}
+                  placeholder={t.cropOptionalPlaceholder}
+                  className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-xs font-semibold outline-none focus:border-emerald-600"
                 />
-                <input
-                  type="text"
-                  placeholder={`${t.villagePlaceholder} (${districtShortLabel} ${t.hubLabel})`}
-                  value={villageBlock}
-                  onChange={(e) => setVillageBlock(e.target.value)}
-                  className="border border-slate-200 rounded-xl px-3.5 py-2 text-sm"
-                />
-                <input
-                  type="number"
-                  step="0.1"
-                  placeholder={t.qtyPlaceholder}
-                  value={joinQtyQtl}
-                  onChange={(e) => setJoinQtyQtl(e.target.value)}
-                  className="border border-slate-200 rounded-xl px-3.5 py-2 text-sm"
-                  required
-                />
-                <input
-                  type="tel"
-                  placeholder={t.phonePlaceholder}
-                  value={phone}
-                  onChange={(e) => setPhone(e.target.value)}
-                  className="border border-slate-200 rounded-xl px-3.5 py-2 text-sm"
-                />
-                <div className="md:col-span-2 flex justify-end">
+
+                <div
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => fileInputRef.current?.click()}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      fileInputRef.current?.click();
+                    }
+                  }}
+                  onDragOver={(e) => {
+                    e.preventDefault();
+                    setIsDraggingOver(true);
+                  }}
+                  onDragLeave={() => setIsDraggingOver(false)}
+                  onDrop={handleDropImage}
+                  className={`flex cursor-pointer flex-col items-center justify-center rounded-2xl border-2 border-dashed px-4 py-6 text-center transition ${
+                    isDraggingOver
+                      ? "border-emerald-600 bg-emerald-50"
+                      : "border-emerald-400/80 bg-slate-50/90 hover:border-emerald-600 hover:bg-emerald-50/50"
+                  }`}
+                >
+                  <span className="text-2xl">🖼️</span>
+                  <p className="mt-1.5 text-xs font-extrabold text-slate-900">
+                    {t.dropPictureTitle}
+                  </p>
+                  <p className="mt-0.5 text-[11px] text-slate-500">
+                    {uploadedFileName || t.dropPictureSub}
+                  </p>
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept="image/*"
+                    onChange={handleImageChange}
+                    className="hidden"
+                  />
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <button
+                    type="button"
+                    onClick={
+                      cameraOpen ? stopCameraStream : startCameraCapture
+                    }
+                    className="rounded-xl border border-emerald-700 bg-emerald-50 px-4 py-2 text-xs font-extrabold text-emerald-900 hover:bg-emerald-100"
+                  >
+                    📷 {cameraOpen ? t.closeCameraBtn : t.clickPhotoBtn}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={runDiseaseScan}
+                    disabled={scanning || !uploadedFile}
+                    className="rounded-xl bg-emerald-700 px-5 py-2.5 text-xs font-extrabold text-white shadow-sm hover:bg-emerald-800 disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    {scanning ? t.scanningBtn : t.runScanBtn}
+                  </button>
+                </div>
+
+                {scanError && (
+                  <p className="text-xs font-semibold text-rose-600">
+                    {scanError}
+                  </p>
+                )}
+
+                {cameraError && (
+                  <p className="text-xs font-semibold text-rose-600">
+                    {cameraError}
+                  </p>
+                )}
+
+                {cameraOpen && (
+                  <div className="space-y-2 rounded-2xl border border-emerald-200 bg-slate-950 p-3">
+                    <video
+                      ref={videoRef}
+                      autoPlay
+                      playsInline
+                      muted
+                      className="h-44 w-full rounded-xl object-cover"
+                    />
+                    <button
+                      type="button"
+                      onClick={snapCameraPhoto}
+                      className="w-full rounded-xl bg-amber-400 px-4 py-2 text-xs font-extrabold text-slate-950 hover:bg-amber-300"
+                    >
+                      📸 {t.capturePhotoBtn}
+                    </button>
+                  </div>
+                )}
+
+                <canvas ref={canvasRef} className="hidden" />
+              </div>
+
+              <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
+                {uploadedPreviewUrl ? (
+                  <img
+                    src={uploadedPreviewUrl}
+                    alt={uploadedFileName || "Crop sample"}
+                    className="h-44 w-full rounded-xl object-cover"
+                  />
+                ) : (
+                  <div className="flex h-44 items-center justify-center rounded-xl border border-dashed border-slate-300 text-xs text-slate-500">
+                    {t.noImageText}
+                  </div>
+                )}
+
+                {scanResult && (
+                  <div className="mt-3 space-y-2 rounded-xl bg-white p-3.5 text-xs shadow-sm">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-sm font-extrabold text-slate-900">
+                        {t.diseaseLabel}: {scanResult.disease}
+                      </span>
+                      <span className="shrink-0 rounded-full bg-emerald-100 px-2.5 py-0.5 font-bold text-emerald-800">
+                        {scanResult.confidence}
+                      </span>
+                    </div>
+
+                    <p className="font-semibold text-amber-700">
+                      {t.severityLabel}: {scanResult.severity}
+                    </p>
+
+                    <p className="text-slate-700">
+                      <strong className="text-slate-900">
+                        {t.pictureOfLabel}:
+                      </strong>{" "}
+                      {scanResult.subject}
+                    </p>
+
+                    <p className="text-slate-700">
+                      <strong className="text-slate-900">
+                        {t.causesLabel}:
+                      </strong>{" "}
+                      {scanResult.causesAndSpread}
+                    </p>
+
+                    <p className="text-slate-700">
+                      <strong className="text-slate-900">
+                        {t.preventLabel}:
+                      </strong>{" "}
+                      {scanResult.preventionSteps}
+                    </p>
+
+                    <p className="text-slate-700">
+                      <strong className="text-emerald-900">
+                        {t.medicinesLabel}:
+                      </strong>{" "}
+                      {scanResult.medicines}
+                    </p>
+                  </div>
+                )}
+              </div>
+            </div>
+          </section>
+        )}
+
+        {activeTab === "pooling" && (
+          <section className="relative z-10 mt-5 grid grid-cols-1 gap-5 lg:grid-cols-12">
+            <div className="hidden lg:col-span-5 lg:block" />
+
+            <div className="space-y-5 lg:col-span-7">
+              <div className="rounded-3xl bg-white/95 p-5 shadow-md backdrop-blur-md">
+                <div className="flex items-center justify-between">
+                  <h2 className="text-sm font-extrabold text-slate-900">
+                    📉 {t.waterfallTitle}
+                  </h2>
+                  <span className="text-xs text-slate-500">{t.perQuintal}</span>
+                </div>
+
+                <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
+                  <div className="rounded-2xl border border-slate-200 bg-slate-50/80 p-4">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-bold text-slate-800">
+                        {t.tradApmc}
+                      </span>
+                      <span className="rounded-full bg-rose-100 px-2 py-0.5 text-[10px] font-bold text-rose-700">
+                        {t.highCuts}
+                      </span>
+                    </div>
+                    <div className="mt-3 space-y-1.5 text-xs">
+                      <div className="flex justify-between font-semibold">
+                        <span>{t.grossRate}</span>
+                        <span>₹{grossRate}</span>
+                      </div>
+                      <div className="flex justify-between text-rose-600">
+                        <span>{t.soloFreight}</span>
+                        <span>-₹{soloFreight}</span>
+                      </div>
+                      <div className="flex justify-between text-rose-600">
+                        <span>{t.mandiCess}</span>
+                        <span>-₹{mandiCess}</span>
+                      </div>
+                      <div className="flex justify-between text-rose-600">
+                        <span>{t.agentComm}</span>
+                        <span>-₹{agentCommission}</span>
+                      </div>
+                      <div className="flex justify-between text-rose-600">
+                        <span>{t.shrinkage}</span>
+                        <span>-₹{weighmentShrinkage}</span>
+                      </div>
+                      <div className="mt-2 flex justify-between border-t border-slate-200 pt-2 text-sm font-extrabold text-slate-900">
+                        <span>{t.netInHand}</span>
+                        <span>₹{apmcNetInHand}/qtl</span>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="rounded-2xl border-2 border-emerald-600 bg-emerald-50/60 p-4">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-bold text-emerald-950">
+                        {t.pooledDirect}
+                      </span>
+                      <span className="rounded-full bg-amber-300 px-2 py-0.5 text-[10px] font-extrabold text-slate-900">
+                        +₹{perQtlGain}/qtl
+                      </span>
+                    </div>
+                    <div className="mt-3 space-y-1.5 text-xs">
+                      <div className="flex justify-between font-semibold">
+                        <span>{t.instOffer}</span>
+                        <span>₹{grossRate}</span>
+                      </div>
+                      <div className="flex justify-between text-slate-700">
+                        <span>{t.sharedFreight}</span>
+                        <span>-₹{pooledFreight}</span>
+                      </div>
+                      <div className="flex justify-between font-semibold text-emerald-700">
+                        <span>{t.mandiCessZero}</span>
+                        <span>{t.waived}</span>
+                      </div>
+                      <div className="flex justify-between font-semibold text-emerald-700">
+                        <span>{t.middlemanZero}</span>
+                        <span>{t.directZero}</span>
+                      </div>
+                      <div className="flex justify-between text-slate-700">
+                        <span>{t.crateFee}</span>
+                        <span>-₹{crateGradingFee}</span>
+                      </div>
+                      <div className="mt-2 flex justify-between border-t border-emerald-200 pt-2 text-sm font-extrabold text-emerald-900">
+                        <span>{t.trueNetNrp}</span>
+                        <span>₹{pooledTrueNrp}/qtl</span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <form
+                onSubmit={handleAddFarmer}
+                className="rounded-3xl bg-white/95 p-5 shadow-md backdrop-blur-md"
+              >
+                <h2 className="text-sm font-extrabold text-slate-900">
+                  🧑‍🌾 {t.joinPoolTitle} (
+                  {produce ? getProduceLabel(produce) : t.selectProduceHint})
+                </h2>
+                <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <input
+                    type="text"
+                    value={farmerName}
+                    onChange={(e) => setFarmerName(e.target.value)}
+                    placeholder={t.farmerNamePh}
+                    className="rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-xs font-medium outline-none focus:border-emerald-600"
+                  />
+                  <input
+                    type="text"
+                    value={villageBlock}
+                    onChange={(e) => setVillageBlock(e.target.value)}
+                    placeholder={`${t.villagePh} (${district.hub})`}
+                    className="rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-xs font-medium outline-none focus:border-emerald-600"
+                  />
+                  <input
+                    type="number"
+                    value={lotKg}
+                    onChange={(e) => setLotKg(e.target.value)}
+                    placeholder={t.weightPh}
+                    className="rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-xs font-semibold outline-none focus:border-emerald-600"
+                  />
+                  <input
+                    type="number"
+                    step="0.1"
+                    value={distanceInput}
+                    onChange={(e) => setDistanceInput(e.target.value)}
+                    placeholder={t.distPh}
+                    className="rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-xs font-semibold outline-none focus:border-emerald-600"
+                  />
+                </div>
+                <div className="mt-3 flex flex-col gap-3 sm:flex-row">
+                  <input
+                    type="text"
+                    value={phoneInput}
+                    onChange={(e) => setPhoneInput(e.target.value)}
+                    placeholder={t.phonePh}
+                    className="flex-1 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-xs font-medium outline-none focus:border-emerald-600"
+                  />
                   <button
                     type="submit"
-                    className="bg-emerald-700 hover:bg-emerald-800 text-white font-semibold text-sm px-6 py-2.5 rounded-xl transition"
+                    className="rounded-xl bg-emerald-700 px-5 py-2 text-xs font-bold text-white shadow-sm transition hover:bg-emerald-800"
                   >
-                    {t.poolLotsBtn}
+                    {t.poolBtn}
                   </button>
                 </div>
               </form>
-            </section>
 
-            {/* Best Matched Institutional Buyer */}
-            <section className="bg-white/95 rounded-2xl p-5 shadow-sm">
-              <p className="text-xs font-bold uppercase tracking-wide text-emerald-700">
-                {t.matchedBuyerTag}
-              </p>
-              <h3 className="text-lg font-bold mt-1">{activeProduce.buyerName[lang]}</h3>
-              <p className="text-xs text-slate-500 mt-0.5">
-                {t.directBuyerPrefix} • {activeProduce.buyerDistanceKm} {t.kmAway}
-              </p>
-              <div className="flex gap-2 mt-3">
-                <span className="text-xs font-semibold bg-emerald-100 text-emerald-800 px-3 py-1 rounded-full">
-                  {t.farmgatePickup}
-                </span>
-                <span className="text-xs font-semibold bg-emerald-100 text-emerald-800 px-3 py-1 rounded-full">
-                  {t.noMandiCess}
-                </span>
-              </div>
-            </section>
-
-            {/* Cluster Farmers in This Pool */}
-            <section className="bg-white/95 rounded-2xl p-5 shadow-sm">
-              <div className="flex items-center justify-between mb-3">
-                <h2 className="font-bold text-base">{t.clusterFarmersTitle}</h2>
-                <span className="text-xs font-semibold bg-emerald-100 text-emerald-800 px-3 py-1 rounded-full">
-                  {(totalPoolQtl * 100).toLocaleString("en-IN")} kg ({totalPoolQtl.toFixed(1)} Qtl)
-                </span>
-              </div>
-              <div className="divide-y divide-slate-100 text-sm">
-                {poolMembers.map((member) => (
-                  <div key={member.id} className="py-2.5 flex justify-between items-center">
-                    <div>
-                      <p className="font-semibold">{member.farmerName}</p>
-                      <p className="text-xs text-slate-500">{member.village}</p>
-                    </div>
-                    <span className="font-bold text-emerald-800">{member.quantityQtl} Qtl</span>
-                  </div>
-                ))}
-              </div>
-            </section>
-          </main>
-        )}
-
-        {/* SECTION 2: FRUIT, VEG, CROP & WEIGHT SEARCH ONLY */}
-        {activeTab === "produce" && (
-          <main className="space-y-4">
-            <section className="bg-white/95 rounded-2xl p-5 shadow-sm space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-3xl bg-white/95 p-5 shadow-md backdrop-blur-md">
                 <div>
-                  <h2 className="font-bold text-lg">{t.produceSearchTitle}</h2>
-                  <p className="text-xs text-slate-500">{t.produceSearchSub}</p>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <p className="text-[11px] font-extrabold tracking-wide text-emerald-700">
+                      ✅ {t.bestBuyer}
+                    </p>
+                    {dealersSyncedAt && (
+                      <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
+                        {t.liveSyncTag} • {dealersSyncedAt}
+                      </span>
+                    )}
+                  </div>
+                  <p className="mt-1 text-base font-extrabold text-slate-900">
+                    {activeBuyer}
+                  </p>
+                  <p className="text-xs text-slate-500">
+                    {t.directBuyerSub} • {activeBuyerDistance} {t.kmAway}
+                  </p>
                 </div>
-
-                <div className="flex flex-wrap gap-2">
-                  {(["All", "Vegetables", "Fruits", "Field Crops"] as const).map((cat) => (
-                    <button
-                      key={cat}
-                      type="button"
-                      onClick={() => setCategoryFilter(cat)}
-                      className={`px-3 py-1 rounded-full text-xs font-semibold border transition ${
-                        categoryFilter === cat
-                          ? "bg-emerald-700 text-white border-emerald-700"
-                          : "bg-white text-slate-700 border-slate-200"
-                      }`}
-                    >
-                      {cat === "All" ? t.allFilter : CATEGORY_LABELS[cat][lang]}
-                    </button>
-                  ))}
+                <div className="flex gap-2">
+                  <span className="rounded-full bg-emerald-100 px-3 py-1 text-xs font-bold text-emerald-800">
+                    {t.farmgateTag}
+                  </span>
+                  <span className="rounded-full bg-emerald-100 px-3 py-1 text-xs font-bold text-emerald-800">
+                    {t.noCessTag}
+                  </span>
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-                <input
-                  type="text"
-                  placeholder={t.searchPlaceholder}
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  className="md:col-span-2 border border-slate-200 rounded-xl px-3.5 py-2 text-sm"
-                />
-                <div className="flex items-center gap-2 border border-slate-200 rounded-xl px-3.5 py-2 text-sm">
-                  <span className="text-slate-500 whitespace-nowrap">{t.lotWeightLabel}</span>
+              <div className="rounded-3xl bg-white/95 p-5 shadow-md backdrop-blur-md">
+                <div className="flex items-center justify-between">
+                  <h2 className="text-sm font-extrabold text-slate-900">
+                    👥 {t.clusterFarmers}
+                  </h2>
+                  <span className="rounded-full bg-emerald-50 px-3 py-1 text-xs font-bold text-emerald-800">
+                    {totalPoolKg.toLocaleString("en-IN")} kg ({totalPoolQtl} Qtl)
+                  </span>
+                </div>
+
+                <div className="mt-3 divide-y divide-slate-100">
+                  {members.map((m) => {
+                    const memberGain = Math.round(
+                      (m.weightKg / 100) * perQtlGain
+                    );
+                    return (
+                      <div
+                        key={m.id}
+                        className="flex items-center justify-between gap-3 py-2.5 text-xs"
+                      >
+                        <div>
+                          <p className="font-bold text-slate-900">{m.name}</p>
+                          <p className="text-slate-500">
+                            📍 {m.cluster} • {m.distanceKm} {t.kmAway} • 📞{" "}
+                            {m.phone}
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-3">
+                          <div className="text-right">
+                            <p className="font-extrabold text-slate-900">
+                              {m.weightKg} kg
+                            </p>
+                            <p className="font-bold text-emerald-700">
+                              +₹{memberGain.toLocaleString("en-IN")} {t.gainLabel}
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteFarmer(m.id)}
+                            aria-label={`Remove ${m.name}`}
+                            className="rounded-lg px-2 py-1 text-xs font-bold text-slate-400 hover:bg-rose-50 hover:text-rose-600"
+                          >
+                            ✕
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="rounded-3xl bg-white/95 p-5 shadow-md backdrop-blur-md">
+                <div className="flex items-center justify-between">
+                  <h2 className="text-sm font-extrabold text-slate-900">
+                    📊 {t.simTitle}
+                  </h2>
+                  <span className="rounded-full bg-emerald-50 px-3 py-1 text-xs font-bold text-emerald-800">
+                    {t.mandiRoute}
+                  </span>
+                </div>
+
+                <div className="mt-4">
+                  <div className="flex justify-between text-xs font-bold">
+                    <span>{t.harvestLotSize}</span>
+                    <span className="text-emerald-800">
+                      {simLotQtl} {t.quintals} ({simLotQtl * 100} kg)
+                    </span>
+                  </div>
                   <input
-                    type="number"
-                    step="0.5"
-                    min="0.5"
-                    value={lotWeightQtl}
-                    onChange={(e) => setLotWeightQtl(Math.max(0.5, Number(e.target.value) || 0.5))}
-                    className="w-full font-semibold focus:outline-none"
+                    type="range"
+                    min={5}
+                    max={100}
+                    step={5}
+                    value={simLotQtl}
+                    onChange={(e) => setSimLotQtl(Number(e.target.value))}
+                    className="mt-2 w-full accent-emerald-700"
                   />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-                {filteredProduce.map((item) => {
-                  const isSelected = item.id === selectedProduceId;
-                  const totalKg = lotWeightQtl * 100;
-                  const estimatedPieces =
-                    item.avgUnitWeightGrams >= 1
-                      ? Math.round((totalKg * 1000) / item.avgUnitWeightGrams).toLocaleString("en-IN")
-                      : t.bulkGrain;
-
-                  return (
-                    <div
-                      key={item.id}
-                      onClick={() => setSelectedProduceId(item.id)}
-                      className={`cursor-pointer rounded-xl p-4 border transition ${
-                        isSelected
-                          ? "border-emerald-600 bg-emerald-50/40 ring-1 ring-emerald-600"
-                          : "border-slate-200 bg-white hover:border-emerald-300"
-                      }`}
-                    >
-                      <div className="flex justify-between items-center text-xs">
-                        <span className="text-slate-500 font-medium">
-                          {CATEGORY_LABELS[item.category][lang]}
-                        </span>
-                        <span className="font-semibold text-emerald-700">{item.trendTag[lang]}</span>
-                      </div>
-                      <h3 className="font-bold text-base mt-1">{item.name[lang]}</h3>
-                      <p className="text-xs text-slate-600 mt-0.5">
-                        ₹{item.ratePerQtl}/qtl • {item.grade}
-                      </p>
-                      <div className="mt-3 pt-2 border-t border-slate-100 flex justify-between text-xs text-slate-500">
-                        <span>
-                          {lotWeightQtl} Qtl {t.estValueLabel}
-                        </span>
-                        <span className="font-bold text-slate-800">
-                          ₹{Math.round(item.ratePerQtl * lotWeightQtl).toLocaleString("en-IN")}
-                        </span>
-                      </div>
-                      <div className="flex justify-between text-xs text-slate-500 mt-0.5">
-                        <span>
-                          {t.estCountLabel} ({totalKg} kg):
-                        </span>
-                        <span className="font-medium text-slate-700">{estimatedPieces}</span>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </section>
-          </main>
-        )}
-
-        {/* SECTION 3: PLANT DISEASE & GRADING SCAN ONLY */}
-        {activeTab === "scan" && (
-          <main className="space-y-4">
-            <section className="bg-white/95 rounded-2xl p-6 shadow-sm space-y-4">
-              <div>
-                <h2 className="font-bold text-lg">{t.scanTitle}</h2>
-                <p className="text-xs text-slate-500">{t.scanSub}</p>
-              </div>
-
-              <label className="block border-2 border-dashed border-emerald-300 rounded-2xl p-8 text-center cursor-pointer hover:bg-emerald-50/40 transition">
-                <span className="text-sm font-semibold text-emerald-800">{t.uploadPrompt}</span>
-                <input
-                  type="file"
-                  accept="image/*"
-                  onChange={handleImageUpload}
-                  className="hidden"
-                />
-              </label>
-
-              {scanAnalyzing && (
-                <p className="text-xs font-semibold text-emerald-800">{t.analyzingLabel}</p>
-              )}
-
-              {scanPreview && scanReport && !scanAnalyzing && (
-                <div className="flex flex-col lg:flex-row items-start gap-5 pt-2">
-                  <img
-                    src={scanPreview}
-                    alt="Uploaded crop"
-                    className="h-44 w-44 shrink-0 object-cover rounded-xl border border-slate-200"
-                  />
-
-                  <div className="flex-1 w-full bg-emerald-50/70 border border-emerald-200 rounded-2xl p-5 space-y-4 text-sm text-slate-800">
-                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-emerald-200/80 pb-3">
-                      <h3 className="font-bold text-base text-emerald-950">
-                        {scanReport.condition}
-                      </h3>
-                      <div className="flex items-center gap-2 text-xs font-semibold">
-                        <span
-                          className={`px-2.5 py-1 rounded-full ${
-                            scanReport.isHealthy
-                              ? "bg-emerald-200 text-emerald-950"
-                              : "bg-amber-200 text-slate-900"
-                          }`}
-                        >
-                          {scanReport.gradeStatus}
-                        </span>
-                        <span className="bg-emerald-700 text-white px-2.5 py-1 rounded-full">
-                          {scanReport.confidence}
-                        </span>
-                      </div>
-                    </div>
-
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                      <div>
-                        <h4 className="font-bold text-emerald-900 mb-1.5">{t.symptomsHeading}</h4>
-                        <ul className="list-disc pl-5 space-y-1 text-xs md:text-sm text-slate-700">
-                          {scanReport.symptoms.map((item, idx) => (
-                            <li key={idx}>{item}</li>
-                          ))}
-                        </ul>
-                      </div>
-
-                      <div>
-                        <h4 className="font-bold text-emerald-900 mb-1.5">{t.causesHeading}</h4>
-                        <ul className="list-disc pl-5 space-y-1 text-xs md:text-sm text-slate-700">
-                          {scanReport.causes.map((item, idx) => (
-                            <li key={idx}>{item}</li>
-                          ))}
-                        </ul>
-                      </div>
-
-                      <div>
-                        <h4 className="font-bold text-emerald-900 mb-1.5">{t.preventionHeading}</h4>
-                        <ul className="list-disc pl-5 space-y-1 text-xs md:text-sm text-slate-700">
-                          {scanReport.prevention.map((item, idx) => (
-                            <li key={idx}>{item}</li>
-                          ))}
-                        </ul>
-                      </div>
-
-                      <div>
-                        <h4 className="font-bold text-emerald-900 mb-1.5">{t.treatmentHeading}</h4>
-                        <ul className="list-disc pl-5 space-y-1 text-xs md:text-sm text-slate-700">
-                          {scanReport.treatment.map((item, idx) => (
-                            <li key={idx}>{item}</li>
-                          ))}
-                        </ul>
-                      </div>
-                    </div>
+                  <div className="mt-2 flex flex-wrap gap-2">
+                    {[5, 50, 100].map((qtl) => (
+                      <button
+                        key={qtl}
+                        type="button"
+                        onClick={() => setSimLotQtl(qtl)}
+                        className={`rounded-xl px-3 py-1.5 text-xs font-bold ${
+                          simLotQtl === qtl
+                            ? "bg-emerald-700 text-white"
+                            : "bg-slate-100 text-slate-700"
+                        }`}
+                      >
+                        {qtl} Qtl
+                      </button>
+                    ))}
                   </div>
                 </div>
-              )}
-            </section>
-          </main>
+
+                <div className="mt-4">
+                  <div className="flex justify-between text-xs font-bold">
+                    <span>{t.baseFreightRate}</span>
+                    <span className="text-emerald-800">
+                      ₹{baseFreightRate}/km
+                    </span>
+                  </div>
+                  <div className="mt-2 grid grid-cols-3 gap-2">
+                    {[15, 25, 40].map((rate) => (
+                      <button
+                        key={rate}
+                        type="button"
+                        onClick={() => setBaseFreightRate(rate)}
+                        className={`rounded-xl py-2 text-xs font-bold ${
+                          baseFreightRate === rate
+                            ? "bg-emerald-700 text-white"
+                            : "bg-slate-100 text-slate-700"
+                        }`}
+                      >
+                        ₹{rate}/km
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="mt-4">
+                  <div className="flex justify-between text-xs font-bold">
+                    <span>{t.roadFactorLabel}</span>
+                    <span className="text-emerald-800">
+                      {roadFactor.toFixed(1)}x
+                    </span>
+                  </div>
+                  <div className="mt-2 grid grid-cols-3 gap-2">
+                    {[1.0, 1.3, 1.8].map((factor) => (
+                      <button
+                        key={factor}
+                        type="button"
+                        onClick={() => setRoadFactor(factor)}
+                        className={`rounded-xl py-2 text-xs font-bold ${
+                          roadFactor === factor
+                            ? "bg-emerald-700 text-white"
+                            : "bg-slate-100 text-slate-700"
+                        }`}
+                      >
+                        {factor.toFixed(1)}x
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="mt-4 grid grid-cols-3 gap-3 rounded-2xl bg-slate-50 p-3 text-center">
+                  <div>
+                    <p className="text-[10px] font-bold text-slate-500">
+                      {t.soloFreightCap}
+                    </p>
+                    <p className="mt-1 text-sm font-extrabold text-rose-600">
+                      ₹{simSoloPerQtl}/qtl
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-[10px] font-bold text-slate-500">
+                      {t.pooledFreightCap}
+                    </p>
+                    <p className="mt-1 text-sm font-extrabold text-emerald-700">
+                      ₹{simPooledPerQtl}/qtl
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-[10px] font-bold text-slate-500">
+                      {t.bulkSavingsCap}
+                    </p>
+                    <p className="mt-1 text-sm font-extrabold text-emerald-800">
+                      +₹{simSavingsPerQtl}/qtl
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              <div className="rounded-3xl bg-white/95 p-5 shadow-md backdrop-blur-md">
+                <h2 className="text-sm font-extrabold text-slate-900">
+                  📦 {t.dispatchTitle}
+                </h2>
+                <div className="mt-3 divide-y divide-slate-100 text-xs">
+                  <div className="flex items-center justify-between py-2.5">
+                    <div>
+                      <p className="font-bold text-slate-900">
+                        Grade A → {activeBuyer}
+                      </p>
+                      <p className="text-slate-500">2600 kg</p>
+                    </div>
+                    <span className="font-extrabold text-emerald-700">
+                      ₹1,24,800
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between py-2.5">
+                    <div>
+                      <p className="font-bold text-slate-900">
+                        Grade B → Odisha State Civil Supplies ({district.hub})
+                      </p>
+                      <p className="text-slate-500">3000 kg</p>
+                    </div>
+                    <span className="font-extrabold text-emerald-700">
+                      ₹1,02,000
+                    </span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </section>
         )}
-      </div>
+      </main>
     </div>
   );
 }

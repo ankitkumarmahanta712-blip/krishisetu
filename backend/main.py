@@ -1,353 +1,400 @@
 import io
 import json
 import os
-import secrets
-from datetime import datetime, timedelta, timezone
+import sqlite3
 from pathlib import Path
-from typing import Dict
 
-import jwt
-import numpy as np
-from fastapi import Depends, FastAPI, File, Form, HTTPException, UploadFile, status
+from dotenv import load_dotenv
+from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.security import OAuth2PasswordBearer
-from passlib.context import CryptContext
-from PIL import Image
-from pydantic import BaseModel, Field
+from google import genai
+from google.genai import types
+from PIL import Image, ImageStat
+from pydantic import BaseModel
 
-app = FastAPI(
-    title="KrishiSetu (FasalPool) API",
-    description="Backend API for farmer registration, authentication, password reset, NRP pooling, and crop disease/grading scan.",
-    version="1.2.0",
-)
+load_dotenv()
+
+BASE_DIR = Path(__file__).resolve().parent
+DB_PATH = BASE_DIR / "krishisetu.db"
+
+app = FastAPI(title="KrishiSetu / FasalPool API")
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[
-        "http://localhost:3000",
-        "http://127.0.0.1:3000",
-        "https://krishisetu-blush.vercel.app",
-    ],
+    allow_origins=["*"],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
 
-SECRET_KEY = os.getenv("JWT_SECRET_KEY", "dev-only-change-in-production")
-ALGORITHM = "HS256"
-ACCESS_TOKEN_EXPIRE_MINUTES = 60
-OTP_EXPIRE_MINUTES = 10
+try:
+    from market_prices import router as market_prices_router
 
-DB_FILE = Path(__file__).resolve().parent / "farmers_db.json"
-
-pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
-oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/auth/signin")
+    app.include_router(market_prices_router)
+except ImportError:
+    pass
 
 
-def load_farmers() -> Dict[str, dict]:
-    if not DB_FILE.exists():
-        return {}
-    try:
-        raw = json.loads(DB_FILE.read_text(encoding="utf-8"))
-        return raw if isinstance(raw, dict) else {}
-    except Exception:
-        return {}
+def get_db() -> sqlite3.Connection:
+    conn = sqlite3.connect(DB_PATH)
+    conn.row_factory = sqlite3.Row
+    return conn
 
 
-def save_farmers(store: Dict[str, dict]) -> None:
-    DB_FILE.write_text(json.dumps(store, indent=2), encoding="utf-8")
-
-
-farmers_by_mobile: Dict[str, dict] = load_farmers()
-reset_otps_by_mobile: Dict[str, dict] = {}
-
-
-def normalize_mobile(raw_mobile: str) -> str:
-    digits = "".join(ch for ch in raw_mobile if ch.isdigit())
-    if len(digits) > 10 and digits.startswith("91"):
-        digits = digits[-10:]
-    return digits
-
-
-class FarmerRegisterRequest(BaseModel):
-    full_name: str = Field(..., min_length=2, max_length=100)
-    mobile: str = Field(..., min_length=10, max_length=15)
-    district: str = Field(..., min_length=2, max_length=80)
-    village_block: str = Field(..., min_length=2, max_length=100)
-    password: str = Field(..., min_length=8, max_length=128)
-
-
-class FarmerLoginRequest(BaseModel):
-    mobile: str = Field(..., min_length=10, max_length=15)
-    password: str = Field(..., min_length=8, max_length=128)
-
-
-class ForgotPasswordRequest(BaseModel):
-    mobile: str = Field(..., min_length=10, max_length=15)
-
-
-class ResetPasswordRequest(BaseModel):
-    mobile: str = Field(..., min_length=10, max_length=15)
-    otp: str = Field(..., pattern=r"^\d{6}$")
-    new_password: str = Field(..., min_length=8, max_length=128)
-
-
-def create_access_token(mobile: str) -> str:
-    expire = datetime.now(timezone.utc) + timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
-    return jwt.encode({"sub": mobile, "exp": expire}, SECRET_KEY, algorithm=ALGORITHM)
-
-
-def get_current_farmer(token: str = Depends(oauth2_scheme)) -> dict:
-    global farmers_by_mobile
-    farmers_by_mobile = load_farmers()
-    try:
-        payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
-        mobile = payload.get("sub")
-        if not mobile or mobile not in farmers_by_mobile:
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Invalid farmer session",
+def init_db() -> None:
+    with get_db() as conn:
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS pool_farmers (
+                id TEXT PRIMARY KEY,
+                district TEXT NOT NULL,
+                crop TEXT NOT NULL,
+                name TEXT NOT NULL,
+                cluster TEXT NOT NULL,
+                distance_km REAL NOT NULL,
+                phone TEXT NOT NULL,
+                weight_kg INTEGER NOT NULL
             )
-        return farmers_by_mobile[mobile]
-    except jwt.PyJWTError:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid or expired token",
+            """
         )
+        count = conn.execute("SELECT COUNT(*) FROM pool_farmers").fetchone()[0]
+        if count == 0:
+            seeds = [
+                ("m1", "khordha", "Tomato Hybrid", "Debashis Jena", "Pipili Cluster", 4.2, "94370-28415", 2400),
+                ("m2", "khordha", "Tomato Hybrid", "Mamata Rout", "Jatni Cluster", 6.8, "98612-53904", 2200),
+                ("m3", "khordha", "Tomato Hybrid", "Santosh Tripathy", "Balianta Cluster", 5.1, "99374-71628", 2200),
+            ]
+            conn.executemany(
+                """
+                INSERT INTO pool_farmers
+                (id, district, crop, name, cluster, distance_km, phone, weight_kg)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                seeds,
+            )
 
 
-@app.get("/")
-def health_check():
-    return {"status": "ok", "service": "KrishiSetu FasalPool API"}
+init_db()
 
 
-@app.post("/auth/signup", status_code=status.HTTP_201_CREATED)
-def farmer_signup(data: FarmerRegisterRequest):
-    global farmers_by_mobile
-    farmers_by_mobile = load_farmers()
-    clean_mobile = normalize_mobile(data.mobile)
-    if len(clean_mobile) != 10:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Enter a valid 10-digit mobile number",
+class PoolFarmerCreate(BaseModel):
+    district: str = "khordha"
+    crop: str = "Mixed Produce"
+    name: str
+    cluster: str
+    distance_km: float = 4.5
+    phone: str = "94370-00000"
+    weight_kg: int = 500
+
+
+class AiAssistantRequest(BaseModel):
+    message: str
+    district: str = "khordha"
+    crop: str = ""
+    lang: str = "en"
+
+
+DISTRICT_DEALERS: dict[str, list[dict]] = {
+    "khordha": [
+        {"id": "d-kh-1", "name": "Reliance Fresh / FPO Hub (Bhubaneswar)", "hub": "Bhubaneswar Hub", "phone": "0674-2540011", "distance_km": 12.4},
+    ],
+    "cuttack": [
+        {"id": "d-cu-1", "name": "Mother Dairy Safal Hub (Cuttack)", "hub": "Chhatra Bazar", "phone": "0671-2410022", "distance_km": 18.2},
+    ],
+    "puri": [
+        {"id": "d-pu-1", "name": "Odisha State Civil Supplies (Puri)", "hub": "Pipili Hub", "phone": "06752-220033", "distance_km": 24.5},
+    ],
+    "keonjhar": [
+        {"id": "d-ke-1", "name": "Baitarani Highland Horti Hub (Keonjhar)", "hub": "Keonjhar Hub", "phone": "06766-250044", "distance_km": 24.2},
+    ],
+}
+
+
+def _analyze_image_locally(image_bytes: bytes, crop_hint: str) -> dict:
+    try:
+        img = Image.open(io.BytesIO(image_bytes)).convert("RGB")
+    except Exception:
+        return {
+            "is_plant": False,
+            "subject": "Unreadable or corrupted image file.",
+            "disease": "Not a Plant or Crop Image",
+            "confidence": "0%",
+            "severity": "N/A",
+            "causes": "N/A",
+            "prevention": "Upload a valid JPG, PNG, or WEBP photo of a leaf or crop.",
+            "medicines": "None",
+        }
+
+    small = img.resize((160, 160))
+    pixels = list(small.getdata())
+    total = max(1, len(pixels))
+
+    green_px = 0
+    brown_px = 0
+    yellow_px = 0
+    bright_neutral_px = 0
+
+    for r, g, b in pixels:
+        max_c = max(r, g, b)
+        min_c = min(r, g, b)
+        sat = (max_c - min_c) / max(1, max_c)
+
+        if g > r + 12 and g > b + 8:
+            green_px += 1
+        elif r > 90 and g > 85 and b < 90 and abs(r - g) < 45:
+            yellow_px += 1
+        elif 55 <= r <= 175 and 30 <= g <= 125 and b < 85 and r >= g:
+            brown_px += 1
+        elif sat < 0.14 and max_c > 175:
+            bright_neutral_px += 1
+
+    green_ratio = green_px / total
+    brown_ratio = brown_px / total
+    yellow_ratio = yellow_px / total
+    paper_ratio = bright_neutral_px / total
+
+    if paper_ratio > 0.62 and green_ratio < 0.12:
+        return {
+            "is_plant": False,
+            "subject": "Mostly bright paper/background with very little plant foliage detected (offline heuristic).",
+            "disease": "Not a Plant or Crop Image",
+            "confidence": "0%",
+            "severity": "N/A",
+            "causes": "No plant tissue detected in offline pixel check.",
+            "prevention": "Upload a close-up photo of the affected leaf, stem, or fruit.",
+            "medicines": "None (connect GEMINI_API_KEY for full AI vision identification)",
+        }
+
+    crop_label = crop_hint.strip() or "Unidentified Crop (Offline Mode)"
+    stat = ImageStat.Stat(small)
+    avg_luma = sum(stat.mean) / 3.0
+
+    if brown_ratio > 0.14 or (yellow_ratio > 0.16 and brown_ratio > 0.05):
+        disease = f"Leaf Spot / Blight Pattern ({crop_label})"
+        severity = "Moderate" if brown_ratio < 0.28 else "High"
+        causes = (
+            "Offline color screening detected dark necrotic/brown tissue and chlorosis, "
+            "commonly linked to fungal leaf spots, blights, or moisture stress."
         )
-    if clean_mobile in farmers_by_mobile:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="Mobile number already registered",
+        prevention = (
+            "Prune heavily spotted leaves, avoid overhead irrigation, improve airflow, "
+            "and sanitize tools between plants."
         )
-
-    farmer = {
-        "full_name": data.full_name.strip(),
-        "mobile": clean_mobile,
-        "district": data.district.strip(),
-        "village_block": data.village_block.strip(),
-        "hashed_password": pwd_context.hash(data.password),
-        "role": "farmer",
-    }
-    farmers_by_mobile[clean_mobile] = farmer
-    save_farmers(farmers_by_mobile)
-    token = create_access_token(clean_mobile)
+        medicines = (
+            "Verify exact crop label with local KVK/agronomist; protectant options include "
+            "mancozeb, copper oxychloride, or Trichoderma bio-control."
+        )
+    elif yellow_ratio > 0.18 and green_ratio < 0.35:
+        disease = f"Chlorosis / Nutrient or Sap-Sucker Stress ({crop_label})"
+        severity = "Moderate"
+        causes = (
+            "Offline color screening detected elevated yellowing relative to green tissue, "
+            "which can indicate nitrogen/micronutrient deficiency, root stress, or sucking pests."
+        )
+        prevention = (
+            "Check soil moisture and drainage, inspect leaf undersides for aphids/whiteflies, "
+            "and run a soil test before heavy fertilizing."
+        )
+        medicines = "Balanced foliar/soil nutrition or neem oil (after verifying pest presence)."
+    else:
+        disease = f"Healthy / Low-Lesion Foliage ({crop_label})"
+        severity = "Low"
+        causes = (
+            f"Predominantly green canopy (avg brightness {avg_luma:.0f}) with no large "
+            "brown blight patches detected in offline screening."
+        )
+        prevention = "Maintain balanced watering, clean crates, and routine scouting."
+        medicines = "None needed (add GEMINI_API_KEY for species-specific AI diagnosis)."
 
     return {
-        "access_token": token,
-        "token_type": "bearer",
-        "farmer": {
-            "full_name": farmer["full_name"],
-            "mobile": farmer["mobile"],
-            "district": farmer["district"],
-            "village_block": farmer["village_block"],
-            "role": farmer["role"],
-        },
+        "is_plant": True,
+        "subject": (
+            f"{crop_label} — offline pixel estimate "
+            f"(green {green_ratio*100:.0f}%, yellow {yellow_ratio*100:.0f}%, brown {brown_ratio*100:.0f}%)."
+        ),
+        "disease": disease,
+        "confidence": "Heuristic (No API Key)",
+        "severity": severity,
+        "causes": causes,
+        "prevention": prevention,
+        "medicines": medicines,
     }
 
 
-@app.post("/auth/signin")
-def farmer_signin(data: FarmerLoginRequest):
-    global farmers_by_mobile
-    farmers_by_mobile = load_farmers()
-    clean_mobile = normalize_mobile(data.mobile)
-    if len(clean_mobile) != 10:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Enter a valid 10-digit mobile number",
+@app.get("/health")
+async def health():
+    return {"status": "ok", "service": "krishisetu-api"}
+
+
+@app.get("/dealers")
+async def get_dealers(district: str = Query("khordha")):
+    key = district.lower().strip()
+    dealers = DISTRICT_DEALERS.get(
+        key,
+        [
+            {
+                "id": f"d-{key}-1",
+                "name": f"Odisha FPO Direct Hub ({district.title()})",
+                "hub": f"{district.title()} Hub",
+                "phone": "94370-00000",
+                "distance_km": 15.0,
+            }
+        ],
+    )
+    return {"district": key, "dealers": dealers}
+
+
+@app.get("/pool/farmers")
+async def list_pool_farmers(district: str = Query("khordha")):
+    key = district.lower().strip()
+    with get_db() as conn:
+        rows = conn.execute(
+            """
+            SELECT id, district, crop, name, cluster, distance_km, phone, weight_kg
+            FROM pool_farmers
+            WHERE district = ?
+            ORDER BY rowid DESC
+            """,
+            (key,),
+        ).fetchall()
+        if not rows:
+            rows = conn.execute(
+                """
+                SELECT id, district, crop, name, cluster, distance_km, phone, weight_kg
+                FROM pool_farmers
+                ORDER BY rowid DESC
+                LIMIT 5
+                """
+            ).fetchall()
+    return {"farmers": [dict(r) for r in rows]}
+
+
+@app.post("/pool/farmers")
+async def add_pool_farmer(payload: PoolFarmerCreate):
+    farmer_id = f"m-{os.urandom(4).hex()}"
+    key = payload.district.lower().strip()
+    with get_db() as conn:
+        conn.execute(
+            """
+            INSERT INTO pool_farmers
+            (id, district, crop, name, cluster, distance_km, phone, weight_kg)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                farmer_id,
+                key,
+                payload.crop,
+                payload.name.strip(),
+                payload.cluster.strip(),
+                float(payload.distance_km),
+                payload.phone.strip() or "94370-00000",
+                int(payload.weight_kg),
+            ),
         )
-
-    farmer = farmers_by_mobile.get(clean_mobile)
-    if not farmer:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="This mobile number is not registered yet. Please sign up first.",
-        )
-
-    if not pwd_context.verify(data.password, farmer["hashed_password"]):
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Incorrect password. Please try again or use Forgot Password.",
-        )
-
-    token = create_access_token(clean_mobile)
-    return {
-        "access_token": token,
-        "token_type": "bearer",
-        "farmer": {
-            "full_name": farmer["full_name"],
-            "mobile": farmer["mobile"],
-            "district": farmer["district"],
-            "village_block": farmer["village_block"],
-            "role": farmer["role"],
-        },
-    }
+    return {"id": farmer_id, "status": "added"}
 
 
-@app.post("/auth/forgot-password")
-def forgot_password(data: ForgotPasswordRequest):
-    global farmers_by_mobile
-    farmers_by_mobile = load_farmers()
-    clean_mobile = normalize_mobile(data.mobile)
-    if clean_mobile not in farmers_by_mobile:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="No farmer account found with this mobile number",
-        )
-
-    otp = f"{secrets.randbelow(900000) + 100000}"
-    reset_otps_by_mobile[clean_mobile] = {
-        "otp": otp,
-        "expires_at": datetime.now(timezone.utc) + timedelta(minutes=OTP_EXPIRE_MINUTES),
-    }
-
-    return {
-        "message": "OTP sent to registered mobile number",
-        "dev_otp": otp,
-        "expires_in_minutes": OTP_EXPIRE_MINUTES,
-    }
+@app.delete("/pool/farmers/{farmer_id}")
+async def delete_pool_farmer(farmer_id: str):
+    with get_db() as conn:
+        cur = conn.execute("DELETE FROM pool_farmers WHERE id = ?", (farmer_id,))
+    if cur.rowcount == 0:
+        raise HTTPException(status_code=404, detail="Farmer lot not found")
+    return {"status": "deleted", "id": farmer_id}
 
 
-@app.post("/auth/reset-password")
-def reset_password(data: ResetPasswordRequest):
-    global farmers_by_mobile
-    farmers_by_mobile = load_farmers()
-    clean_mobile = normalize_mobile(data.mobile)
-    farmer = farmers_by_mobile.get(clean_mobile)
-    if not farmer:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="No farmer account found with this mobile number",
-        )
-
-    record = reset_otps_by_mobile.get(clean_mobile)
-    if not record or record["otp"] != data.otp.strip():
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Invalid OTP code",
-        )
-
-    if datetime.now(timezone.utc) > record["expires_at"]:
-        del reset_otps_by_mobile[clean_mobile]
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="OTP has expired. Request a new code.",
-        )
-
-    farmer["hashed_password"] = pwd_context.hash(data.new_password)
-    save_farmers(farmers_by_mobile)
-    del reset_otps_by_mobile[clean_mobile]
-    return {"message": "Password reset successful"}
-
-
-@app.get("/auth/me")
-def farmer_profile(current_farmer: dict = Depends(get_current_farmer)):
-    return {
-        "full_name": current_farmer["full_name"],
-        "mobile": current_farmer["mobile"],
-        "district": current_farmer["district"],
-        "village_block": current_farmer["village_block"],
-        "role": current_farmer["role"],
-    }
-
-
-@app.post("/scan-crop")
-async def scan_crop_image(
+@app.post("/detect-disease")
+async def detect_disease(
     file: UploadFile = File(...),
+    crop: str = Form(""),
+    district: str = Form("khordha"),
     lang: str = Form("en"),
 ):
-    raw = await file.read()
-    if not raw:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Empty image upload",
-        )
+    image_bytes = await file.read()
+    if not image_bytes:
+        raise HTTPException(status_code=400, detail="Uploaded file is empty")
+
+    api_key = os.getenv("GEMINI_API_KEY", "").strip()
+    if not api_key:
+        return _analyze_image_locally(image_bytes, crop)
+
+    mime_type = file.content_type or "image/jpeg"
+    lang_map = {"en": "English", "or": "Odia", "hi": "Hindi"}
+    target_language = lang_map.get(lang, "English")
+    crop_hint = crop.strip() or "none"
+
+    prompt = f"""
+You are an agronomist inspecting a photo for KrishiSetu / FasalPool in Odisha (district: {district}).
+Optional user-provided crop hint: "{crop_hint}".
+Write all text fields in {target_language}.
+
+Step 1: Determine whether the photo actually depicts a plant, leaf, crop, fruit, vegetable, tree, or agricultural produce.
+- If it is NOT a plant/crop (e.g., handwritten notes, document, screen, selfie, vehicle, tool), return:
+  "is_plant": false,
+  "subject": "brief explanation of what the image actually shows",
+  "disease": "Not a Plant or Crop Image",
+  "confidence": "0%",
+  "severity": "N/A",
+  "causes": "N/A",
+  "prevention": "Upload a clear photo of a plant leaf, stem, fruit, or crop.",
+  "medicines": "None"
+- If it IS a plant/crop, identify the actual plant species if visible (never default to tomato unless visual evidence supports it) and diagnose the most likely disease, pest damage, nutrient deficiency, or healthy condition.
+
+Return ONLY valid JSON with these exact keys:
+{{
+  "is_plant": true,
+  "subject": "actual plant/crop and visual symptoms in the photo",
+  "disease": "exact disease/condition name or Healthy",
+  "confidence": "e.g. 89%",
+  "severity": "Low | Moderate | High | N/A",
+  "causes": "causal organism, pest, deficiency, or environment and how it spreads",
+  "prevention": "sanitation, spacing, irrigation, and cultural controls",
+  "medicines": "appropriate fungicides, insecticides, bio-controls, or 'None needed'"
+}}
+""".strip()
+
+    client = genai.Client(api_key=api_key)
+    response = client.models.generate_content(
+        model="gemini-2.5-flash",
+        contents=[
+            types.Part.from_bytes(data=image_bytes, mime_type=mime_type),
+            prompt,
+        ],
+        config=types.GenerateContentConfig(
+            response_mime_type="application/json",
+            temperature=0.2,
+        ),
+    )
 
     try:
-        img = Image.open(io.BytesIO(raw)).convert("RGB").resize((160, 160))
-    except Exception:
+        return json.loads(response.text or "{}")
+    except json.JSONDecodeError as exc:
         raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Unsupported or corrupted image file",
+            status_code=502,
+            detail=f"Vision model returned invalid JSON: {exc}",
         )
 
-    arr = np.asarray(img, dtype=np.float32)
-    r, g, b = arr[:, :, 0], arr[:, :, 1], arr[:, :, 2]
 
-    bright_tomato_red = (r > 145) & (r > g * 1.65) & (r > b * 1.8) & (g < 115)
-    green_mask = (g > r * 1.03) & (g > b * 1.12) & (g > 45)
-    yellow_chlorosis = (r > 120) & (g > 105) & (b < 95) & (r < g * 1.35)
-    brown_lesion = (r > 45) & (r < 165) & (g > 30) & (g < 130) & (b < 80)
+@app.post("/ai-assistant")
+async def ai_assistant(req: AiAssistantRequest):
+    api_key = os.getenv("GEMINI_API_KEY", "").strip()
+    if not api_key:
+        raise HTTPException(status_code=503, detail="GEMINI_API_KEY not configured")
 
-    red_pct = float(np.mean(bright_tomato_red))
-    green_pct = float(np.mean(green_mask))
-    yellow_pct = float(np.mean(yellow_chlorosis))
-    lesion_pct = float(np.mean(brown_lesion))
-    filename_lower = (file.filename or "").lower()
+    lang_map = {"en": "English", "or": "Odia", "hi": "Hindi"}
+    target_language = lang_map.get(req.lang, "English")
 
-    if "tomato" in filename_lower or red_pct > 0.14:
-        diseased = (
-            "spot" in filename_lower
-            or "rot" in filename_lower
-            or "blight" in filename_lower
-            or lesion_pct > 0.05
-        )
-        return {
-            "crop_key": "tomato_lesion" if diseased else "tomato_healthy",
-            "is_healthy": not diseased,
-            "confidence": "94.2%" if diseased else "96.8%",
-            "lang": lang,
-        }
+    prompt = (
+        f"You are KrishiSetu AI Farm Companion helping a farmer in Odisha "
+        f"(district: {req.district}, active crop: {req.crop or 'general'}). "
+        f"Respond concisely and warmly in {target_language}. "
+        f"Farmer question: {req.message}"
+    )
 
-    if (
-        "leaf" in filename_lower
-        or "banana" in filename_lower
-        or "blight" in filename_lower
-        or "sigatoka" in filename_lower
-        or (green_pct + yellow_pct + lesion_pct) > 0.25
-    ):
-        diseased = (
-            "spot" in filename_lower
-            or "blight" in filename_lower
-            or "sigatoka" in filename_lower
-            or (lesion_pct + yellow_pct) > 0.12
-        )
-        return {
-            "crop_key": "leaf_spot" if diseased else "leaf_healthy",
-            "is_healthy": not diseased,
-            "confidence": "95.1%" if diseased else "96.4%",
-            "lang": lang,
-        }
-
-    if "mango" in filename_lower or "papaya" in filename_lower or yellow_pct > 0.22:
-        diseased = lesion_pct > 0.08 or "anthracnose" in filename_lower
-        return {
-            "crop_key": "yellow_fruit_spot" if diseased else "yellow_fruit_healthy",
-            "is_healthy": not diseased,
-            "confidence": "93.6%",
-            "lang": lang,
-        }
-
-    healthy = lesion_pct <= 0.12
-    return {
-        "crop_key": "general_crop_healthy" if healthy else "general_crop_spot",
-        "is_healthy": healthy,
-        "confidence": "91.8%",
-        "lang": lang,
-    }
+    client = genai.Client(api_key=api_key)
+    response = client.models.generate_content(
+        model="gemini-2.5-flash",
+        contents=prompt,
+        config=types.GenerateContentConfig(temperature=0.4),
+    )
+    return {"reply": (response.text or "").strip()}

@@ -1,21 +1,10 @@
 import type { Metadata } from "next";
-import { Geist, Geist_Mono } from "next/font/google";
 import "./globals.css";
 
-const geistSans = Geist({
-  variable: "--font-geist-sans",
-  subsets: ["latin"],
-});
-
-const geistMono = Geist_Mono({
-  variable: "--font-geist-mono",
-  subsets: ["latin"],
-});
-
 export const metadata: Metadata = {
-  title: "FasalPool | Net Realized Price & FPO Harvest Pooling for Odisha",
+  title: "KrishiSetu | FasalPool",
   description:
-    "AI crop grading, Net Realized Price (NRP) waterfall audit, and cluster harvest pooling for Odisha farmers in English, Odia, and Hindi.",
+    "Odisha FPO Cluster Pooling, Net Realized Price (NRP) Waterfall, Produce Search, and Plant Disease Scanner",
 };
 
 export default function RootLayout({
@@ -24,10 +13,8 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en">
-      <body
-        className={`${geistSans.variable} ${geistMono.variable} antialiased`}
-      >
+    <html lang="en" className="bg-transparent">
+      <body className="min-h-screen bg-transparent antialiased">
         {children}
       </body>
     </html>

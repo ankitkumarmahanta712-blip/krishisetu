@@ -1,8 +1,10 @@
 import io
 import json
 import os
+import re
 import sqlite3
 from pathlib import Path
+from typing import Any
 
 from dotenv import load_dotenv
 from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile
@@ -94,7 +96,7 @@ class AiAssistantRequest(BaseModel):
     lang: str = "en"
 
 
-DISTRICT_DEALERS: dict[str, list[dict]] = {
+DISTRICT_DEALERS: dict[str, list[dict[str, Any]]] = {
     "khordha": [
         {"id": "d-kh-1", "name": "Reliance Fresh / FPO Hub (Bhubaneswar)", "hub": "Bhubaneswar Hub", "phone": "0674-2540011", "distance_km": 12.4},
     ],
@@ -110,20 +112,103 @@ DISTRICT_DEALERS: dict[str, list[dict]] = {
 }
 
 
-def _analyze_image_locally(image_bytes: bytes, crop_hint: str) -> dict:
+def _extract_json_object(raw_text: str) -> dict[str, Any]:
+    text = (raw_text or "").strip()
+    fenced = re.search(r"```(?:json)?\s*(\{.*?\})\s*```", text, re.DOTALL)
+    if fenced:
+        text = fenced.group(1)
+    else:
+        start = text.find("{")
+        end = text.rfind("}")
+        if start != -1 and end != -1 and end > start:
+            text = text[start : end + 1]
+    parsed = json.loads(text)
+    if not isinstance(parsed, dict):
+        raise ValueError("Model JSON root is not an object")
+    return parsed
+
+
+def _normalize_diagnosis(payload: dict[str, Any], fallback_crop: str) -> dict[str, Any]:
+    is_plant_raw = payload.get("is_plant", True)
+    is_plant = bool(is_plant_raw) if not isinstance(is_plant_raw, str) else is_plant_raw.strip().lower() not in {"false", "0", "no"}
+
+    subject = str(
+        payload.get("subject")
+        or payload.get("picture_of")
+        or payload.get("crop")
+        or (f"Uploaded {fallback_crop} sample" if fallback_crop else "Uploaded plant/crop photo")
+    ).strip()
+
+    disease = str(
+        payload.get("disease")
+        or payload.get("label")
+        or payload.get("prediction")
+        or ("Not a Plant or Crop Image" if not is_plant else "Leaf Spot / Stress Pattern")
+    ).strip()
+
+    conf_raw = payload.get("confidence", "85%")
+    if isinstance(conf_raw, (int, float)):
+        confidence = f"{round(conf_raw * 100)}%" if 0 <= conf_raw <= 1 else f"{conf_raw}%"
+    else:
+        confidence = str(conf_raw).strip() or "N/A"
+
+    severity = str(payload.get("severity") or ("N/A" if not is_plant else "Moderate")).strip()
+
+    causes = str(
+        payload.get("causes")
+        or payload.get("how_it_causes")
+        or payload.get("spread")
+        or payload.get("cause")
+        or ("N/A" if not is_plant else "Fungal, bacterial, pest, or environmental stress visible on foliage.")
+    ).strip()
+
+    prevention = str(
+        payload.get("prevention")
+        or payload.get("how_to_prevent")
+        or payload.get("preventions")
+        or (
+            "Upload a clear photo of a plant leaf, stem, fruit, or crop."
+            if not is_plant
+            else "Remove heavily infected leaves, avoid overhead watering, improve airflow, and sanitize tools."
+        )
+    ).strip()
+
+    medicines = str(
+        payload.get("medicines")
+        or payload.get("remedy")
+        or payload.get("treatment")
+        or ("None" if not is_plant else "Consult local KVK/agronomist; protectant options include mancozeb, copper oxychloride, or bio-controls.")
+    ).strip()
+
+    return {
+        "is_plant": is_plant,
+        "subject": subject,
+        "disease": disease,
+        "confidence": confidence,
+        "severity": severity,
+        "causes": causes,
+        "prevention": prevention,
+        "medicines": medicines,
+    }
+
+
+def _analyze_image_locally(image_bytes: bytes, crop_hint: str) -> dict[str, Any]:
     try:
         img = Image.open(io.BytesIO(image_bytes)).convert("RGB")
     except Exception:
-        return {
-            "is_plant": False,
-            "subject": "Unreadable or corrupted image file.",
-            "disease": "Not a Plant or Crop Image",
-            "confidence": "0%",
-            "severity": "N/A",
-            "causes": "N/A",
-            "prevention": "Upload a valid JPG, PNG, or WEBP photo of a leaf or crop.",
-            "medicines": "None",
-        }
+        return _normalize_diagnosis(
+            {
+                "is_plant": False,
+                "subject": "Unreadable or corrupted image file.",
+                "disease": "Not a Plant or Crop Image",
+                "confidence": "0%",
+                "severity": "N/A",
+                "causes": "N/A",
+                "prevention": "Upload a valid JPG, PNG, or WEBP photo of a leaf or crop.",
+                "medicines": "None",
+            },
+            crop_hint,
+        )
 
     small = img.resize((160, 160))
     pixels = list(small.getdata())
@@ -154,16 +239,19 @@ def _analyze_image_locally(image_bytes: bytes, crop_hint: str) -> dict:
     paper_ratio = bright_neutral_px / total
 
     if paper_ratio > 0.62 and green_ratio < 0.12:
-        return {
-            "is_plant": False,
-            "subject": "Mostly bright paper/background with very little plant foliage detected (offline heuristic).",
-            "disease": "Not a Plant or Crop Image",
-            "confidence": "0%",
-            "severity": "N/A",
-            "causes": "No plant tissue detected in offline pixel check.",
-            "prevention": "Upload a close-up photo of the affected leaf, stem, or fruit.",
-            "medicines": "None (connect GEMINI_API_KEY for full AI vision identification)",
-        }
+        return _normalize_diagnosis(
+            {
+                "is_plant": False,
+                "subject": "Mostly bright paper/background with very little plant foliage detected (offline heuristic).",
+                "disease": "Not a Plant or Crop Image",
+                "confidence": "0%",
+                "severity": "N/A",
+                "causes": "No plant tissue detected in offline pixel check.",
+                "prevention": "Upload a close-up photo of the affected leaf, stem, or fruit.",
+                "medicines": "None (connect GEMINI_API_KEY for full AI vision identification)",
+            },
+            crop_hint,
+        )
 
     crop_label = crop_hint.strip() or "Unidentified Crop (Offline Mode)"
     stat = ImageStat.Stat(small)
@@ -173,7 +261,7 @@ def _analyze_image_locally(image_bytes: bytes, crop_hint: str) -> dict:
         disease = f"Leaf Spot / Blight Pattern ({crop_label})"
         severity = "Moderate" if brown_ratio < 0.28 else "High"
         causes = (
-            "Offline color screening detected dark necrotic/brown tissue and chlorosis, "
+            "Offline color screening detected dark necrotic/brown lesions and chlorosis, "
             "commonly linked to fungal leaf spots, blights, or moisture stress."
         )
         prevention = (
@@ -189,7 +277,7 @@ def _analyze_image_locally(image_bytes: bytes, crop_hint: str) -> dict:
         severity = "Moderate"
         causes = (
             "Offline color screening detected elevated yellowing relative to green tissue, "
-            "which can indicate nitrogen/micronutrient deficiency, root stress, or sucking pests."
+            "which can indicate nutrient deficiency, root stress, or sucking pests."
         )
         prevention = (
             "Check soil moisture and drainage, inspect leaf undersides for aphids/whiteflies, "
@@ -206,19 +294,22 @@ def _analyze_image_locally(image_bytes: bytes, crop_hint: str) -> dict:
         prevention = "Maintain balanced watering, clean crates, and routine scouting."
         medicines = "None needed (add GEMINI_API_KEY for species-specific AI diagnosis)."
 
-    return {
-        "is_plant": True,
-        "subject": (
-            f"{crop_label} — offline pixel estimate "
-            f"(green {green_ratio*100:.0f}%, yellow {yellow_ratio*100:.0f}%, brown {brown_ratio*100:.0f}%)."
-        ),
-        "disease": disease,
-        "confidence": "Heuristic (No API Key)",
-        "severity": severity,
-        "causes": causes,
-        "prevention": prevention,
-        "medicines": medicines,
-    }
+    return _normalize_diagnosis(
+        {
+            "is_plant": True,
+            "subject": (
+                f"{crop_label} — offline pixel estimate "
+                f"(green {green_ratio * 100:.0f}%, yellow {yellow_ratio * 100:.0f}%, brown {brown_ratio * 100:.0f}%)."
+            ),
+            "disease": disease,
+            "confidence": "Heuristic (No API Key)",
+            "severity": severity,
+            "causes": causes,
+            "prevention": prevention,
+            "medicines": medicines,
+        },
+        crop_hint,
+    )
 
 
 @app.get("/health")
@@ -353,26 +444,24 @@ Return ONLY valid JSON with these exact keys:
 }}
 """.strip()
 
-    client = genai.Client(api_key=api_key)
-    response = client.models.generate_content(
-        model="gemini-2.5-flash",
-        contents=[
-            types.Part.from_bytes(data=image_bytes, mime_type=mime_type),
-            prompt,
-        ],
-        config=types.GenerateContentConfig(
-            response_mime_type="application/json",
-            temperature=0.2,
-        ),
-    )
-
     try:
-        return json.loads(response.text or "{}")
-    except json.JSONDecodeError as exc:
-        raise HTTPException(
-            status_code=502,
-            detail=f"Vision model returned invalid JSON: {exc}",
+        client = genai.Client(api_key=api_key)
+        response = client.models.generate_content(
+            model="gemini-2.5-flash",
+            contents=[
+                types.Part.from_bytes(data=image_bytes, mime_type=mime_type),
+                prompt,
+            ],
+            config=types.GenerateContentConfig(
+                response_mime_type="application/json",
+                temperature=0.2,
+            ),
         )
+        parsed = _extract_json_object(response.text or "{}")
+        return _normalize_diagnosis(parsed, crop)
+    except Exception:
+        # Fallback to local image screening if Gemini quota/auth/model errors occur
+        return _analyze_image_locally(image_bytes, crop)
 
 
 @app.post("/ai-assistant")
